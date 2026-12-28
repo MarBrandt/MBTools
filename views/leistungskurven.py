@@ -1,52 +1,28 @@
-"""App zur Bestimmung von Wetterdaten und regenerativen Energien.
-"""
-
-import pandas as pd
-import numpy as np
-
-import matplotlib.pyplot as plt
+"""Vergleich der Leistungskurven von Windenergieanlagen."""
 import streamlit as st
 
-from core import calculations
-from core.export import to_excel
-from ui import common
+from ui import common, design
 
 
 def app():
-    # %% Datenimport
-
     power_curves = common.load_power_curves().set_index("speed")
     power_curves.index.name = "Windgeschwindigkeit in m/s"
     power_curves.columns = [name.replace(".", " ") for name in power_curves.columns]
+    anlagen = list(power_curves.columns)
 
-    st.markdown("<h1 style='text-align: center; color: red;'>Leistungskurven von Windenergieanlagen</h1>", unsafe_allow_html=True)
-    st.markdown("<center>Wähle verschiedene Windkraftanlagen aus und vergleiche die Leistungskurven (Daten von <a href='https://www.renewables.ninja/' target='_blank'>renewables.ninja</a>)</center>", unsafe_allow_html=True)
+    design.seitenkopf("Leistungskurven von Windenergieanlagen",
+                      "Wähle bis zu drei Anlagen und vergleiche ihre Leistungskurven.", "windpark")
 
+    with design.karte("auswahl"):
+        auswahl = [spalte.selectbox(f"Anlage {nummer}", options=anlagen,
+                                    key=design.eingabe(f"wka{nummer}", anlagen[vorgabe]))
+                   for nummer, spalte, vorgabe in zip((1, 2, 3), st.columns(3), (30, 70, 42))]
 
-# %% Auswahl der Anlagen, die miteinander verglichen werden sollen
+    # doppelt gewählte Anlagen nur einmal zeichnen
+    design.leistungskurven(power_curves[list(dict.fromkeys(auswahl))])
 
-    st.session_state["wka1"] = st.selectbox("Windkraftanlage 1", options=list(power_curves.columns), index=30)
-    st.session_state["wka2"] = st.selectbox("Windkraftanlage 2", options=list(power_curves.columns), index=70)
-    st.session_state["wka3"] = st.selectbox("Windkraftanlage 3", options=list(power_curves.columns), index=42)
-        
-    col1, col2, col3, col4, col5 = st.columns(5)
-    col3.download_button(label="Datensatz herunterladen!",
-                         data=power_curves.to_csv().encode('utf-8'),
-                         file_name='Leistungskurven_Windkraft.csv',
-                         mime='text/csv',
-                         )
-    
-    y1 = power_curves[st.session_state["wka1"]]
-    y2 = power_curves[st.session_state["wka2"]]
-    y3 = power_curves[st.session_state["wka3"]]
-    
-    fig, ax = plt.subplots(figsize=(16, 9))
-    ax.plot(y1, label=st.session_state["wka1"], color='#555759')
-    ax.plot(y2, label=st.session_state["wka2"], color='#000000')
-    ax.plot(y3, label=st.session_state["wka3"], color='#FFE520')
-    ax.set_xlabel("Windgeschwindigkeit in m/s")
-    ax.set_ylabel("relative Leistung")
-    ax.legend()
-    ax.grid(True)
-    
-    st.pyplot(fig)
+    st.download_button("Alle Leistungskurven herunterladen (CSV)",
+                       data=power_curves.to_csv().encode('utf-8'),
+                       file_name='Leistungskurven_Windkraft.csv', mime='text/csv',
+                       icon=":material/download:", on_click="ignore")
+    st.caption("Daten von [renewables.ninja](https://www.renewables.ninja/)")

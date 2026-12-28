@@ -1,19 +1,10 @@
-"""App zur Bestimmung von Wetterdaten und regenerativen Energien.
-"""
-
-import pandas as pd
-import plotly.express as px
+"""Wetterdaten und Erträge von Photovoltaik, Solarthermie und Windkraft."""
 import numpy as np
-
+import pandas as pd
 import streamlit as st
 
 from core import calculations
-from core.export import to_excel
-from ui import common
-from core.open_meteo import WeatherError
-
-
-# %% Datenimport
+from ui import common, design
 
 # Spaltennamen im Excel-Download der Wetterdaten
 EXPORT_NAMES = {
@@ -50,288 +41,264 @@ EXPORT_NAMES = {
     "soil_moisture_100_to_255cm": "Bodenfeuchte 100–255 cm in m³/m³",
 }
 
+# Kennwerte der Kollektoren: eta_k0, a1, a2
+KOLLEKTOREN = {"Flachkollektor": (0.773, 2.27, 0.018),
+               "Vakuumröhrenkollektor": (0.687, 0.613, 0.003)}
+
 feed_flow_data = pd.read_json("data/Vorlauftemperaturdaten")
-turbine_model = pd.read_json("data/Windkraftanlagen") 
+turbine_model = pd.read_json("data/Windkraftanlagen")
 power_curves = common.load_power_curves()
 # nur Turbinen anbieten, für die eine Leistungskurve vorliegt
 turbines = [name for name in turbine_model[0] if name.replace(" ", ".") in power_curves.columns]
 
-def app():
-    st.markdown("<h1 style='text-align: center; color: red;'>Rechner für erneuerbare Energien</h1>", unsafe_allow_html=True)
-    
-    st.markdown("<center>Mit Hilfe dieser App kannst du orts- und jahresbezogene Erträge sowie Randdaten für folgende Anlagen berechnen und die Ergebnisse herunterladen</center>", unsafe_allow_html=True)
-    st.markdown("<center>Für die Verwendung im Kalkulationstool oder TOP-Energy ist das Jahr 2004 voreingestellt</center>", unsafe_allow_html=True)
-    st.markdown("""
-                    <ul style='list-style-type:disc'>
-                      <li>Lade die Wetterdaten für den gewünschten Ort und das entsprechende Jahr herunter</li>
-                      <li>Berechne den Ertrag von Photovoltaik, Solarthermie oder Windkraft</li>
-                    </ul>     
-                """, unsafe_allow_html=True)
-                
 
-# %% Umgebungsdaten
+def vorlauf(kennlinie, umgebungstemperatur):
+    daten = feed_flow_data[kennlinie]
+    return pd.Series(calculations.vorlauftemperatur(x=daten['Umgebungstemperaturkennlinie'],
+                                                    y=daten['Vorlauftemperaturkennlinie'],
+                                                    umgebungstemperatur=umgebungstemperatur),
+                     index=umgebungstemperatur.index)
 
-    with st.expander("Umgebungsdaten", expanded=False):
-        common.location_picker()
 
-        st.text("")
-        col1, col2, col3 , col4, col5 = st.columns(5)
-        start_weather_download = col3.button('Wetterdaten laden!')
-        
-        if start_weather_download:
-            try:
-                weather = common.load_weather(lat=st.session_state["Koordinaten"].latitude,
-                                        lon=st.session_state["Koordinaten"].longitude,
-                                        year=st.session_state["year"],
-                                        tilt=0, azimuth=180)
-            except WeatherError as error:
-                st.error(str(error))
-            else:
+def ausrichtung(name):
+    neigung = st.slider("Neigung in °", min_value=0, max_value=90, key=design.eingabe(f"neigung_{name}", 25))
+    azimut = st.slider("Ausrichtung in °", min_value=0, max_value=359, key=design.eingabe(f"azimut_{name}", 180),
+                       help="0° Norden, 90° Osten, 180° Süden, 270° Westen")
+    return neigung, azimut
+
+
+def temperaturen(reihe):
+    design.kennzahlen(("Höchste Temperatur", reihe.max(), "°C"),
+                      ("Niedrigste Temperatur", reihe.min(), "°C"),
+                      ("Mittlere Temperatur", reihe.mean(), "°C"))
+
+
+def ertrag(name, leistung, nennleistung):
+    summe = leistung.sum()
+    design.kennzahlen(("Höchste Leistung", leistung.max(), "kW"),
+                      (name, summe / 1000, "MWh"),
+                      ("Vollbenutzungsstunden", summe / nennleistung if nennleistung else np.nan, "h"))
+
+
+# %% Reiter
+
+def wetter(ort):
+    links, rechts = st.columns([2, 5])
+    with links, design.karte("wetter"):
+        st.subheader("Standort")
+        common.show_map(ort)
+        knopf = "Wetterdaten laden"
+        if st.button(knopf, type="primary", width="stretch"):
+            weather = common.wetter_laden(ort, tilt=0, azimuth=180)
+            if weather is not None:
                 export = weather.rename(columns=EXPORT_NAMES)[list(EXPORT_NAMES.values())]
                 export.insert(0, "Datum", export.index)
-                st.session_state["Wetterdaten"] = export
-                st.session_state["Umgebungstemperatur"] = pd.DataFrame({'Umgebungstemperatur': weather["temperature_2m"]})
+                common.ergebnis_speichern("wetter", ort, None, tabelle=export, temperatur=weather["temperature_2m"])
 
-        if "Umgebungstemperatur" in st.session_state:
-            metric1, metric2, metric3, metric4, metric5 = st.columns(5)
-            metric2.metric(label="max. Temperatur", value=np.round(np.max(st.session_state["Umgebungstemperatur"]["Umgebungstemperatur"]),decimals=2), delta="°C")
-            metric3.metric(label="min. Temperatur", value=np.round(np.min(st.session_state["Umgebungstemperatur"]["Umgebungstemperatur"]),decimals=2), delta="°C")
-            metric4.metric(label="∅ Temperatur", value=np.round(np.average(st.session_state["Umgebungstemperatur"]["Umgebungstemperatur"]),decimals=2), delta="°C")
-
-            df_umgebung = to_excel(st.session_state["Wetterdaten"])
-            metric3.download_button(label='📥 Download Wetterdaten {}'.format(st.session_state["city"]),
-                                    data=df_umgebung,
-                                    file_name= 'Umgebungsdaten_{}_{}.xlsx'.format(st.session_state["city"], st.session_state["year"]))
-            
-            plotly_fig = px.line(data_frame=st.session_state['Umgebungstemperatur'],
-                                 y="Umgebungstemperatur",
-                                 color_discrete_sequence = ['darkorange']).update_layout(showlegend=False)
-            plotly_fig.update_xaxes(visible=False)
-            st.plotly_chart(plotly_fig, use_container_width=True)
-            
-
-# %% Vorlauftemperatur        
-    with st.expander("Vorlauftemperatur", expanded=False):
-        st.markdown("<center>Für die Effizienz einer solarthermischen Anlage ist die Vorlauftemperatur (Austrittstemperatur der Kollektoren) entscheidend.</center>", unsafe_allow_html=True)
-        
-        feed_flow_curve = st.selectbox("Wähle eine Temperaturkennlinie zum Berechnen der Vorlauftemperatur",
-                                        options=feed_flow_data.columns)
-        
-        if "Umgebungstemperatur" in st.session_state:
-            st.session_state['Vorlauftemperatur'] = pd.DataFrame({"Vorlauftemperatur": calculations.vorlauftemperatur(x=feed_flow_data[feed_flow_curve]['Umgebungstemperaturkennlinie'],
-                                                                                       y=feed_flow_data[feed_flow_curve]['Vorlauftemperaturkennlinie'],
-                                                                                       umgebungstemperatur=st.session_state['Umgebungstemperatur']['Umgebungstemperatur']),
-                                                                  "Datum": st.session_state["date_time_index"]}).set_index("Datum")
-            
-            metric1, metric2, metric3, metric4, metric5 = st.columns(5)
-            metric2.metric(label="max. Temperatur", value=np.round(np.max(st.session_state["Vorlauftemperatur"]["Vorlauftemperatur"]),decimals=2), delta="°C")
-            metric3.metric(label="min. Temperatur", value=np.round(np.min(st.session_state["Vorlauftemperatur"]["Vorlauftemperatur"]),decimals=2), delta="°C")
-            metric4.metric(label="∅ Temperatur", value=np.round(np.average(st.session_state["Vorlauftemperatur"]["Vorlauftemperatur"]),decimals=2), delta="°C")
-            
-            df_vorlauf = to_excel(st.session_state["Vorlauftemperatur"])
-            metric3.download_button(label='📥 Download Vorlauftemperatur',
-                               data=df_vorlauf,
-                               file_name= 'Vorlauftemperatur_{}_{}.xlsx'.format(st.session_state["city"], st.session_state["year"]))
-            
-            plotly_fig = px.line(data_frame=st.session_state['Vorlauftemperatur'],
-                                 y="Vorlauftemperatur",
-                                 color_discrete_sequence = ['darkorange']).update_layout(showlegend=False)
-            plotly_fig.update_xaxes(visible=False)
-            st.plotly_chart(plotly_fig, use_container_width=True)
-        elif "Umgebungstemperatur" not in st.session_state:
-            st.markdown("<center>Bevor eine jährliche Vorlauftemperatur angezeigt werden kann musst du zunächst die <strong>Wetterdaten laden!</strong></center>",
-                        unsafe_allow_html=True)
+    with rechts:
+        ergebnis = common.ergebnis_oder_hinweis("wetter", None, knopf)
+        if ergebnis is None:
+            return
+        temperaturen(ergebnis["temperatur"])
+        design.jahresdiagramm(ergebnis["temperatur"], "Umgebungstemperatur", "°C", design.ORANGE, key="wetter")
+        alt = ergebnis["ort"]
+        common.download("Wetterdaten herunterladen", ergebnis["tabelle"],
+                        f"Umgebungsdaten_{alt.stadt}_{alt.jahr}.xlsx", key="dl_wetter")
 
 
-# %% PV + Solarthermie
-    with st.expander("Photovoltaik und Solarthermie", expanded=False):
-        st.session_state["Neigung"] = st.slider('Neigungswinkel:', min_value=0, max_value=90, value=25)
-        st.session_state["Azimut"] = st.slider('Azimutausrichtung (0°-Norden, 90°-Osten, 180°-Süden, 270°-Westen):',
-                                               min_value=0, max_value=359, value=180)
-        
-        col_1, col_2 = st.columns(2)
-        
-        # linke Spalte
-        col_1.markdown("<h3 style='text-align: center; color: red;'>Photovoltaik</h3>", unsafe_allow_html=True)
-        
-        st.session_state["pv_type"] = col_1.selectbox('Art der Berechnung:', options=['Berechnung nach Peak-Leistung', 'Berechnung nach Fläche'])
-        if st.session_state["pv_type"] == 'Berechnung nach Fläche':
-            st.session_state["pv_area"] = col_1.number_input('Verfügbare Fläche [m²]:', step=100, value=1)
-            st.session_state["pv_area_usage"] = col_1.slider('Flächennutzungsgrad Photovoltaik [%]:', min_value=0, max_value=100, step=10, value=100)/100
-            st.session_state["pv_eta"] = col_1.number_input('Modulwirkungsgrad [%]:', step=1, value=17)/100
+def photovoltaik(ort):
+    links, rechts = st.columns([2, 5])
+    with links, design.karte("pv"):
+        st.subheader("Anlage")
+        art = st.radio("Berechnung nach", options=["Peakleistung", "Fläche"], horizontal=True,
+                       key=design.eingabe("pv_art", "Peakleistung"))
+        if art == "Fläche":
+            flaeche = st.number_input("Verfügbare Fläche in m²", min_value=0, step=100, key=design.eingabe("pv_flaeche", 1))
+            nutzung = st.slider("Flächennutzungsgrad in %", min_value=0, max_value=100, step=10,
+                                key=design.eingabe("pv_nutzung", 100)) / 100
+            eta = st.number_input("Modulwirkungsgrad in %", min_value=0, max_value=100, step=1,
+                                  key=design.eingabe("pv_eta", 17)) / 100
+            groesse = (flaeche, nutzung, eta)
         else:
-            st.session_state["installed_pv_power"] = col_1.number_input('Installierte Leistung [kWp]:', step=100, value=1)
-        
-        
-        # rechte Spalte
-        col_2.markdown("<h3 style='text-align: center; color: red;'>Solarthermie</h3>", unsafe_allow_html=True)
-        st.session_state["sol_thermal_type"] = col_2.selectbox('Kollektortyp:', options=['Flachkollektor', 'Vakuumröhrenkollektor'])
-        st.session_state["sol_thermal_area"] = col_2.number_input('Verfügbare Fläche insgesamt:', step=100, value=1)
-        st.session_state["sol_thermal_area_usage"] = col_2.slider('Flächennutzungsgrad Solarthermie [%]:', min_value=0, max_value=100, step=10, value=100)/100
-        if st.session_state["sol_thermal_type"] == 'Flachkollektor':
-            st.session_state["eta_k0"] = 0.773
-            st.session_state["a1"] = 2.27
-            st.session_state["a2"] = 0.018
-        else:
-            st.session_state["eta_k0"] = 0.687
-            st.session_state["a1"] = 0.613
-            st.session_state["a2"] = 0.003
-            
-        st.session_state["ST_Temperaturniveau"] = col_2.selectbox('Temperaturniveau der Einspeisung', options=["Vorlauftemperatur", "festgesetzte Temperatur"])
-        
-        if st.session_state["ST_Temperaturniveau"] == "festgesetzte Temperatur":
-            st.session_state['Austrittstemperatur_Solarthermie'] = col_2.number_input("Austrittstemperatur Solarthermie:", value=60)
-            st.session_state['Eintrittstemperatur_Solarthermie'] = col_2.number_input("Eintrittestemperatur Solarthermie:", value=30)
-        else:
-            if 'Vorlauftemperatur' not in st.session_state:
-                print("Lade Temperaturdaten")
-            else:
-                st.session_state['Austrittstemperatur_Solarthermie'] = st.session_state['Vorlauftemperatur']["Vorlauftemperatur"]
-                st.session_state['Eintrittstemperatur_Solarthermie'] = feed_flow_data[feed_flow_curve]['Rücklauftemperatur'][0]
-            
-                    
-                
-            
-        
-        # weiter in der mitte
-        
-        col1, col2, col3, col4, col5 = st.columns(5)
-        start_pv_st_calc = col3.button('PV und Solarthermie berechnen!')
-        
-        # PV
-        if start_pv_st_calc:
-            temperature_level = st.session_state.get('Austrittstemperatur_Solarthermie')
-            try:
-                weather = common.load_weather(lat=st.session_state["Koordinaten"].latitude,
-                                        lon=st.session_state["Koordinaten"].longitude,
-                                        year=st.session_state["year"],
-                                        tilt=st.session_state["Neigung"],
-                                        azimuth=st.session_state["Azimut"])
-            except WeatherError as error:
-                st.error(str(error))
-                weather = None
+            groesse = st.number_input("Installierte Leistung in kWp", min_value=0, step=100,
+                                      key=design.eingabe("pv_leistung", 1))
+        neigung, azimut = ausrichtung("pv")
+        eingaben = (art, groesse, neigung, azimut)
 
-            if weather is not None and (temperature_level is None or
-                    (np.ndim(temperature_level) > 0 and not temperature_level.index.equals(weather.index))):
-                st.warning("Bitte zuerst die Wetterdaten für dieses Jahr laden (Abschnitt Umgebungsdaten).")
-            elif weather is not None:
+        knopf = "Photovoltaik berechnen"
+        if st.button(knopf, type="primary", width="stretch"):
+            weather = common.wetter_laden(ort, tilt=neigung, azimuth=azimut)
+            if weather is not None:
                 irradiance = weather["global_tilted_irradiance"] / 1000      # kW/m²
-
-                if st.session_state["pv_type"] == "Berechnung nach Fläche":
-                    module_area = st.session_state["pv_area"] * st.session_state["pv_area_usage"]
-                    st.session_state["pv_nominal"] = module_area * st.session_state["pv_eta"]   # kWp
-                    pv = calculations.pv_power(irradiance, eta_pv=st.session_state["pv_eta"]) * module_area
+                if art == "Fläche":
+                    module_area = flaeche * nutzung
+                    nennleistung = module_area * eta   # kWp
+                    pv = calculations.pv_power(irradiance, eta_pv=eta) * module_area
                 else:
-                    st.session_state["pv_nominal"] = st.session_state["installed_pv_power"]
-                    pv = irradiance * st.session_state["pv_nominal"] * (1 - 0.16)
+                    nennleistung = groesse
+                    pv = irradiance * nennleistung * (1 - 0.16)
+                common.ergebnis_speichern("pv", ort, eingaben, leistung=pv, nennleistung=nennleistung)
 
-                solar_thermal = calculations.st_power(umgebungstemperatur=weather["temperature_2m"],
-                                                   vorlauftemperatur=temperature_level,
-                                                   ruecklauftemperatur=st.session_state['Eintrittstemperatur_Solarthermie'],
-                                                   irradiance=irradiance,
-                                                   eta_k0=st.session_state["eta_k0"],
-                                                   a1=st.session_state["a1"],
-                                                   a2=st.session_state["a2"])
-                solar_thermal = solar_thermal * st.session_state["sol_thermal_area"] * st.session_state["sol_thermal_area_usage"]
+    with rechts:
+        ergebnis = common.ergebnis_oder_hinweis("pv", eingaben, knopf)
+        if ergebnis is None:
+            return
+        ertrag("Stromertrag", ergebnis["leistung"], ergebnis["nennleistung"])
+        design.jahresdiagramm(ergebnis["leistung"], "Leistung Photovoltaik", "kW", design.STROM, key="pv")
+        alt = ergebnis["ort"]
+        common.download("PV-Ertrag herunterladen", pd.DataFrame({"Photovoltaik [kW]": ergebnis["leistung"]}),
+                        f"PV_Ertrag_{alt.stadt}_{alt.jahr}.xlsx", key="dl_pv")
 
-                st.session_state["pv_st_output"] = pd.DataFrame({"Photovoltaik": pv,
-                                                                 "Solarthermie": solar_thermal},
-                                                                index=weather.index)
-            
-        if "pv_st_output" in st.session_state:
-            
-            metric1, metric2, metric3, metric4, metric5, metric6 = st.columns(6)
-            metric1.metric(label="max. Leistung", value=np.round(np.max(st.session_state["pv_st_output"]["Photovoltaik"]),decimals=2), delta="kW")
-            metric2.metric(label="Produktion Photovoltaik", value=np.round(np.sum(st.session_state["pv_st_output"]["Photovoltaik"])/1000,decimals=2), delta="MWh")
-            metric3.metric(label="Vollbenutzungsstunden", value=np.round(np.sum(st.session_state["pv_st_output"]["Photovoltaik"])/st.session_state["pv_nominal"],decimals=2), delta="VBH")
-            
-            metric4.metric(label="max. Leistung", value=np.round(np.max(st.session_state["pv_st_output"]["Solarthermie"]),decimals=2), delta="kW")
-            metric5.metric(label="Produktion Solarthermie", value=np.round(np.sum(st.session_state["pv_st_output"]["Solarthermie"])/1000,decimals=2), delta="MWh")
-            metric6.metric(label="Vollbenutzungsstunden", value=np.round(np.sum(st.session_state["pv_st_output"]["Solarthermie"])/np.max(st.session_state["pv_st_output"]["Solarthermie"]),decimals=2), delta="VBH")         
-            
-            df_pv_st = pd.DataFrame({"Datum": st.session_state["date_time_index"],
-                                     "Photovoltaik [kW]": st.session_state["pv_st_output"]["Photovoltaik"],
-                                     "Solarthermie [kW]": st.session_state["pv_st_output"]["Solarthermie"]}).set_index("Datum")            
-            excel_pv_st = to_excel(df_pv_st)
-            
-            d1, d2, d3, d4, d5 = st.columns(5)
-            d3.download_button(label='📥 Download PV/ST-Ertrag',
-                               data=excel_pv_st,
-                               file_name= 'PV_ST_Ertrag_{}_{}.xlsx'.format(st.session_state["city"], st.session_state["year"]))
-            
-            plotly_fig = px.line(data_frame=st.session_state["pv_st_output"])
-                                 # y="Vorlauftemperatur",
-                                 # color_discrete_sequence = ['darkorange']).update_layout(showlegend=False)
-            plotly_fig.update_xaxes(visible=False)
-            st.plotly_chart(plotly_fig, use_container_width=True)
 
-# %% Windkraft
-    with st.expander("Windkraft", expanded=False):
-        st.session_state["wind_type"] = st.selectbox('Turbinentyp:', options=turbines)
-        st.session_state["wind_height"] = st.number_input('Nabenhöhe [m]:', step=5, value=100, min_value=10, max_value=300)
-        st.session_state["wind_power"] = st.number_input('Nennleistung [kW]:', step=100, value=2000)
-        
-        col1, col2, col3 , col4, col5 = st.columns(5)
-        start_wind_calc = col3.button('Berechnung Windkraft starten!')
-        
-        if start_wind_calc:
-            try:
-                weather = common.load_weather(lat=st.session_state["Koordinaten"].latitude,
-                                        lon=st.session_state["Koordinaten"].longitude,
-                                        year=st.session_state["year"])
-            except WeatherError as error:
-                st.error(str(error))
-            else:
-                power, hub_speed = calculations.wind_power(
-                    weather,
-                    hub_height=st.session_state["wind_height"],
-                    power_curve=power_curves[st.session_state["wind_type"].replace(" ", ".")],
-                    speed_steps=power_curves["speed"],
-                    nominal_power=st.session_state["wind_power"])
-                st.session_state["wind_data"] = pd.DataFrame({"Datum": weather.index,
-                                                              "el. Leistung in kW": power,
-                                                              "Windgeschwindigkeit in m/s": hub_speed},
-                                                             index=weather.index)
-        
-        if "wind_data" in st.session_state:
-            
-            metric1, metric2, metric3, metric4, metric5 = st.columns(5)
-            metric2.metric(label="max. Leistung", value=np.round(np.max(st.session_state["wind_data"]["el. Leistung in kW"]),decimals=2), delta="kW")
-            metric3.metric(label="Produktion Windenergie", value=np.round(np.sum(st.session_state["wind_data"]["el. Leistung in kW"])/1000,decimals=2), delta="MWh")
-            metric4.metric(label="Vollbenutzungsstunden", value=np.round(np.sum(st.session_state["wind_data"]["el. Leistung in kW"])/st.session_state["wind_power"],decimals=2), delta="VBH")
-            
-            df_wind = to_excel(st.session_state["wind_data"])
-            metric3.download_button(label='📥 Download Windkraft',
-                               data=df_wind,
-                               file_name= 'Ertrag Windkraft_{}_{}.xlsx'.format(st.session_state["city"], st.session_state["year"]))
-            
-            plotly_fig = px.line(data_frame=st.session_state['wind_data'],
-                                  y="el. Leistung in kW",
-                                  color_discrete_sequence = ['darkorange']).update_layout(showlegend=False)
-            plotly_fig.update_xaxes(visible=False)
-            st.plotly_chart(plotly_fig, use_container_width=True)
-    
-    
-    try:
-        if "wind_data" and "pv_st_output" and "Umgebungstemperatur" and "Vorlauftemperatur" not in st.session_state:
-            st.markdown("<center>Du kannst hier alle Daten gesammelt herunterladen, sobald alle Berechnungen durchgeführt wurden</center>", unsafe_allow_html=True)
+def solarthermie(ort):
+    links, rechts = st.columns([2, 5])
+    with links, design.karte("st"):
+        st.subheader("Anlage")
+        typ = st.selectbox("Kollektortyp", options=list(KOLLEKTOREN), key=design.eingabe("st_typ", "Flachkollektor"))
+        flaeche = st.number_input("Verfügbare Fläche in m²", min_value=0, step=100, key=design.eingabe("st_flaeche", 1))
+        nutzung = st.slider("Flächennutzungsgrad in %", min_value=0, max_value=100, step=10,
+                            key=design.eingabe("st_nutzung", 100)) / 100
+        neigung, azimut = ausrichtung("st")
+
+        st.subheader("Temperaturen")
+        kennlinie = st.selectbox("Temperaturkennlinie des Netzes", options=list(feed_flow_data.columns),
+                                 key=design.eingabe("kennlinie", feed_flow_data.columns[0]))
+        niveau = st.radio("Einspeisung mit", options=["Vorlauftemperatur", "Feste Temperatur"], horizontal=True,
+                          key=design.eingabe("st_niveau", "Vorlauftemperatur"),
+                          help="Die Austrittstemperatur der Kollektoren bestimmt, wie effizient die Anlage arbeitet.")
+        if niveau == "Feste Temperatur":
+            austritt = st.number_input("Austrittstemperatur in °C", key=design.eingabe("st_austritt", 60))
+            eintritt = st.number_input("Eintrittstemperatur in °C", key=design.eingabe("st_eintritt", 30))
+            temperatur = (austritt, eintritt)
         else:
-            c1, c2, c3, c4, c5 = st.columns(5)
-            
-            df = pd.DataFrame({"Datum": st.session_state["date_time_index"],
-                               "Umgebungstemperatur in °C": st.session_state["Umgebungstemperatur"]["Umgebungstemperatur"],
-                               "Windgeschwindigkeit in m/s": st.session_state["wind_data"]["Windgeschwindigkeit in m/s"],
-                               "Vorlauftemperatur in °C": st.session_state["Vorlauftemperatur"]["Vorlauftemperatur"],
-                               "Photovoltaik in kW": st.session_state["pv_st_output"]["Photovoltaik"],
-                               "Solarthermie in kW": st.session_state["pv_st_output"]["Solarthermie"],
-                               "Windkraft in kW": st.session_state["wind_data"]["el. Leistung in kW"]})
-            
-            df_gesamt = to_excel(df)
-            c3.download_button(label='📥 Download Wetterdaten',
-                               data=df_gesamt,
-                               file_name= 'Wetterdaten_{}_{}.xlsx'.format(st.session_state["city"], st.session_state["year"]))
-    except:
-        st.markdown("<center>Du kannst hier alle Daten gesammelt herunterladen, sobald alle Berechnungen durchgeführt wurden</center>", unsafe_allow_html=True)
-            
-        
-    st.markdown("<center>Wetterdaten von <a href='https://open-meteo.com/' target='_blank'>Open-Meteo.com</a> (CC BY 4.0), Leistungskurven von <a href='https://www.renewables.ninja/' target='_blank'>renewables.ninja</a></center>", unsafe_allow_html=True)
+            temperatur = kennlinie
+        eingaben = (typ, flaeche, nutzung, neigung, azimut, temperatur)
+
+        knopf = "Solarthermie berechnen"
+        if st.button(knopf, type="primary", width="stretch"):
+            weather = common.wetter_laden(ort, tilt=neigung, azimuth=azimut)
+            if weather is not None:
+                if niveau == "Vorlauftemperatur":
+                    austritt = vorlauf(kennlinie, weather["temperature_2m"])
+                    eintritt = feed_flow_data[kennlinie]['Rücklauftemperatur'][0]
+                eta_k0, a1, a2 = KOLLEKTOREN[typ]
+                leistung = calculations.st_power(umgebungstemperatur=weather["temperature_2m"],
+                                                 vorlauftemperatur=austritt, ruecklauftemperatur=eintritt,
+                                                 irradiance=weather["global_tilted_irradiance"] / 1000,
+                                                 eta_k0=eta_k0, a1=a1, a2=a2) * flaeche * nutzung
+                common.ergebnis_speichern("st", ort, eingaben,
+                                          leistung=pd.Series(leistung, index=weather.index))
+
+    with rechts:
+        ergebnis = common.ergebnis_oder_hinweis("st", eingaben, knopf)
+        if ergebnis is not None:
+            ertrag("Wärmeertrag", ergebnis["leistung"], ergebnis["leistung"].max())
+            design.jahresdiagramm(ergebnis["leistung"], "Leistung Solarthermie", "kW", design.WAERME, key="st")
+            alt = ergebnis["ort"]
+            common.download("Solarthermie-Ertrag herunterladen",
+                            pd.DataFrame({"Solarthermie [kW]": ergebnis["leistung"]}),
+                            f"ST_Ertrag_{alt.stadt}_{alt.jahr}.xlsx", key="dl_st")
+
+        # Die Vorlauftemperatur braucht nur die Wetterdaten, nicht die Solarthermie
+        if common.ist_aktuell("wetter", ort):
+            st.subheader("Vorlauftemperatur im Netz")
+            reihe = vorlauf(kennlinie, common.ergebnis("wetter")["temperatur"])
+            temperaturen(reihe)
+            design.jahresdiagramm(reihe, "Vorlauftemperatur", "°C", design.WAERME, key="vorlauf")
+            common.download("Vorlauftemperatur herunterladen", pd.DataFrame({"Vorlauftemperatur": reihe}),
+                            f"Vorlauftemperatur_{ort.stadt}_{ort.jahr}.xlsx", key="dl_vorlauf")
+    return kennlinie
+
+
+def windkraft(ort):
+    links, rechts = st.columns([2, 5])
+    with links, design.karte("wind"):
+        st.subheader("Anlage")
+        typ = st.selectbox("Turbinentyp", options=turbines, key=design.eingabe("wind_typ", turbines[0]))
+        hoehe = st.number_input("Nabenhöhe in m", step=5, min_value=10, max_value=300,
+                                key=design.eingabe("wind_hoehe", 100))
+        nennleistung = st.number_input("Nennleistung in kW", min_value=0, step=100, key=design.eingabe("wind_leistung", 2000))
+        eingaben = (typ, hoehe, nennleistung)
+
+        knopf = "Windkraft berechnen"
+        if st.button(knopf, type="primary", width="stretch"):
+            weather = common.wetter_laden(ort, tilt=0, azimuth=180)
+            if weather is not None:
+                power, hub_speed = calculations.wind_power(weather, hub_height=hoehe,
+                                                           power_curve=power_curves[typ.replace(" ", ".")],
+                                                           speed_steps=power_curves["speed"],
+                                                           nominal_power=nennleistung)
+                common.ergebnis_speichern("wind", ort, eingaben, nennleistung=nennleistung, tabelle=pd.DataFrame({
+                    "Datum": weather.index,
+                    "el. Leistung in kW": power,
+                    "Windgeschwindigkeit in m/s": hub_speed}, index=weather.index))
+
+    with rechts:
+        ergebnis = common.ergebnis_oder_hinweis("wind", eingaben, knopf)
+        if ergebnis is None:
+            return
+        leistung = ergebnis["tabelle"]["el. Leistung in kW"]
+        ertrag("Stromertrag", leistung, ergebnis["nennleistung"])
+        design.jahresdiagramm(leistung, "Leistung Windkraft", "kW", design.STROM, key="wind")
+        alt = ergebnis["ort"]
+        common.download("Wind-Ertrag herunterladen", ergebnis["tabelle"],
+                        f"Ertrag Windkraft_{alt.stadt}_{alt.jahr}.xlsx", key="dl_wind")
+
+
+def gesamtdownload(ort, kennlinie):
+    teile = {"wetter": "Wetter", "pv": "Photovoltaik", "st": "Solarthermie", "wind": "Windkraft"}
+    fertig = {name: common.ist_aktuell(name, ort) for name in teile}
+    with design.karte("gesamt"):
+        st.subheader(f"Ergebnisse für {ort.stadt} {ort.jahr}")
+        for name, titel in teile.items():
+            st.markdown(f":material/check_circle: {titel}" if fertig[name]
+                        else f":material/radio_button_unchecked: {titel}: noch nicht berechnet")
+
+        if fertig["pv"] and fertig["st"]:
+            pv, waerme = common.ergebnis("pv")["leistung"], common.ergebnis("st")["leistung"]
+            common.download("PV und Solarthermie herunterladen",
+                            pd.DataFrame({"Photovoltaik [kW]": pv, "Solarthermie [kW]": waerme}),
+                            f"PV_ST_Ertrag_{ort.stadt}_{ort.jahr}.xlsx", key="dl_pv_st")
+        if not all(fertig.values()):
+            st.caption("Den Gesamtdownload gibt es, sobald alle vier Teile für diesen Ort und dieses Jahr berechnet sind.")
+            return
+        temperatur = common.ergebnis("wetter")["temperatur"]
+        wind = common.ergebnis("wind")["tabelle"]
+        common.download("Alles zusammen herunterladen", pd.DataFrame({
+            "Datum": temperatur.index,
+            "Umgebungstemperatur in °C": temperatur,
+            "Windgeschwindigkeit in m/s": wind["Windgeschwindigkeit in m/s"],
+            "Vorlauftemperatur in °C": vorlauf(kennlinie, temperatur),
+            "Photovoltaik in kW": pv,
+            "Solarthermie in kW": waerme,
+            "Windkraft in kW": wind["el. Leistung in kW"]}),
+            f"Wetterdaten_{ort.stadt}_{ort.jahr}.xlsx", key="dl_gesamt")
+
+
+# %% Seite
+
+def app():
+    design.seitenkopf("Rechner für erneuerbare Energien",
+                      "Stündliche Erträge für einen Ort und ein Jahr, mit Download als Excel-Datei.",
+                      "rechner")
+    ort = common.ort_oder_hinweis()
+
+    tab_wetter, tab_pv, tab_st, tab_wind, tab_gesamt = st.tabs([
+        design.reiter("Wetter", "wetter"),
+        design.reiter("Photovoltaik", "photovoltaik"),
+        design.reiter("Solarthermie", "solarthermie"),
+        design.reiter("Windkraft", "wind"),
+        "Gesamtdownload"])
+    with tab_wetter:
+        wetter(ort)
+    with tab_pv:
+        photovoltaik(ort)
+    with tab_st:
+        kennlinie = solarthermie(ort)
+    with tab_wind:
+        windkraft(ort)
+    with tab_gesamt:
+        gesamtdownload(ort, kennlinie)
+
+    st.caption("Wetterdaten von [Open-Meteo.com](https://open-meteo.com/) (CC BY 4.0), "
+               "Leistungskurven von [renewables.ninja](https://www.renewables.ninja/)")

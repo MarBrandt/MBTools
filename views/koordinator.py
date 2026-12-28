@@ -1,96 +1,64 @@
-"""App zur Bestimmung von Wetterdaten und regenerativen Energien.
-"""
-
-import pandas as pd
-import plotly.express as px
+"""Adressen aus einer Excel-Liste in Koordinaten umwandeln."""
 import numpy as np
-import datetime
-import matplotlib.pyplot as plt
-
+import pandas as pd
 import streamlit as st
 
-from core import calculations
-from core.export import to_excel
-from ui import common
+from ui import common, design
 
 
-# %% App
 def app():
-    st.markdown("<h1 style='text-align: center; color: red;'>Der Koordinater</h1>", unsafe_allow_html=True)
-    
-    st.markdown("<center>Dir liegen Gebäude mit Adresse und Wärmebedarf vor und du stehst nun vor der Aufgabe diese Daten in dein QGIS einzupflegen?!</center>", unsafe_allow_html=True)
-    st.markdown("<center>Dummerweise hat man vergessen den Längen- und Breitengrad anzugeben ... und du musst jetzt alles per Hand eintragen?!</center>", unsafe_allow_html=True)
-    st.markdown("<center></center>", unsafe_allow_html=True)
-    st.markdown("<center></center>", unsafe_allow_html=True)
+    design.seitenkopf("Der Koordinator",
+                      "Ermittelt Längen- und Breitengrade zu einer Adressliste, zum Beispiel für QGIS.", "koordinator")
+    ort = common.ort_oder_hinweis()
 
-    st.markdown("<h3 style='text-align: center; color: red;'>Schritt 1: Gib die betreffende Gemeinde ein:</h3>", unsafe_allow_html=True)
-    
+    links, rechts = st.columns(2)
+    with links, design.karte("gemeinde"):
+        st.subheader("1. Gemeinde prüfen")
+        st.markdown(f"Alle Adressen werden in **{ort.stadt}** gesucht. Ändern kannst du den Ort in der Seitenleiste.")
+        common.show_map(ort, hoehe=300)
 
-# %% Ort festlegen
-    with st.container():
-        filler_col1, disp_col, filler_col2 = st.columns([1, 2, 1])
+    with rechts, design.karte("liste"):
+        st.subheader("2. Adressliste hochladen")
+        uploaded_file = st.file_uploader("Excel-Datei mit Straßen und Hausnummern", type=["xlsx"])
+        if uploaded_file is None:
+            return
+        df = pd.read_excel(uploaded_file)
 
-        # Linke Seite
-        country = "Germany"
-        
-        st.session_state["city"] = disp_col.text_input('Stadt:',)
-        coordinates = common.location_coordinates(st.session_state["city"], country)
-        if coordinates is None:
-            st.error("Ort nicht gefunden.")
-            st.stop()
-        with disp_col:
-            common.show_map(st.session_state["city"], coordinates)
+        st.subheader("3. Spalten zuordnen")
+        col1, col2 = st.columns(2)
+        street_column = col1.selectbox("Straße", options=df.columns)
+        hnr_column = col2.selectbox("Hausnummer", options=df.columns)
+        st.caption(f"{len(df)} Adressen in der Liste")
 
-    with st.container():
-        st.write("")
-        st.markdown("<h3 style='text-align: center; color: red;'>Schritt 2: Lade eine Liste mit den Straßennamen und Hausnummern hoch:</h3>", unsafe_allow_html=True)
-        
-        uploaded_file = st.file_uploader("Lade Excel-Datei hoch!")
-        
-        if uploaded_file is not None:
-            df = pd.read_excel(uploaded_file)
-            
-        
-        # %% Auswählen der entsprechenden Spalten
-            st.markdown("<h3 style='text-align: center; color: red;'>Schritt 3: Wähle bei welcher Spalte es sich um die Straße bzw. Hausnummer handelt:</h3>", unsafe_allow_html=True)
-            col1, col2 = st.columns(2)
-            
-            street_column = col1.selectbox("Straßen: ", options=df.columns)
-            streets = df[street_column].astype(str)
-            hnr_column = col2.selectbox("Hausnummern: ", options=df.columns)
-            hnr = df[hnr_column].astype(str)
-        
-            df["latitude"] = np.nan       # latitude
-            df["longitude"] = np.nan      # longitude
-            
-            st.markdown("<h3 style='text-align: center; color: red;'>Schritt 4: Starten der Koordinatenermittlung:</h3>", unsafe_allow_html=True)
-            
-            a, b, c, d, e = st.columns(5)
-            start_koordinaten_ermittlung = c.button('Koordinatenermittlung starten!')
-            if start_koordinaten_ermittlung:
-                progress_bar = st.progress(0)
-                
-                i = 0   # Zählt die Anzahl der Durchläufe in der for-loop
-                n = 0   # Zählt die Anzahl nicht gefundener Adressen
-                for index, row in df.iterrows():
-                    progress_bar.progress(0 + i/len(hnr))
-                    try:
-                        coordinates = common.location_coordinates("{}, {} {}".format(st.session_state["city"], row[street_column], row[hnr_column]), country)
-                        df.loc[index, "longitude"] = coordinates.longitude
-                        df.loc[index, "latitude"] = coordinates.latitude
-                        i += 1
-                        
-                    except:
-                        df.loc[index, "longitude"] = np.nan
-                        df.loc[index, "latitude"] = np.nan
-                        n += 1
-                        i += 1
-                
-                result = to_excel(df)
-                if n > 0:
-                    st.write("Insgesamt konnten {} Adressen nicht gefunden werden. Im Ausgabedatensatz werden bei diesen Adressen keine Koordinaten angegeben. Füge Sie per Hand ein oder prüfe deine Eingaben".format(n))
-                
-                d1, d2, d3, d4, d5 = st.columns(5)
-                d3.download_button(label='📥 Download Koordinaten',
-                                    data=result,
-                                    file_name='Koordinatorergebnisse_{}.xlsx'.format(st.session_state["city"]))
+        if st.button("Koordinaten ermitteln", type="primary"):
+            df["latitude"] = np.nan
+            df["longitude"] = np.nan
+            n = 0   # Zählt die Anzahl nicht gefundener Adressen
+            progress_bar = st.progress(0.0, text="Suche Adressen ...")
+            for i, (index, row) in enumerate(df.iterrows(), start=1):
+                try:
+                    coordinates = common.location_coordinates(
+                        "{}, {} {}".format(ort.stadt, row[street_column], row[hnr_column]), ort.land)
+                    df.loc[index, "longitude"] = coordinates.longitude
+                    df.loc[index, "latitude"] = coordinates.latitude
+                except Exception:   # nicht gefunden oder nicht erreichbar: Zeile bleibt leer
+                    n += 1
+                progress_bar.progress(i / len(df), text=f"{i} von {len(df)} Adressen")
+            progress_bar.empty()
+            common.ergebnis_speichern("koordinaten", ort, (uploaded_file.file_id, street_column, hnr_column),
+                                      tabelle=df, fehlend=n)
+
+    ergebnis = common.ergebnis("koordinaten")
+    if ergebnis is None or ergebnis["ort"] != ort or \
+            ergebnis["eingaben"] != (uploaded_file.file_id, street_column, hnr_column):
+        return
+    with design.karte("ergebnis"):
+        st.subheader("4. Ergebnis herunterladen")
+        gefunden = len(ergebnis["tabelle"]) - ergebnis["fehlend"]
+        st.markdown(f"**{gefunden} von {len(ergebnis['tabelle'])}** Adressen gefunden.")
+        if ergebnis["fehlend"]:
+            st.warning(f"Nicht gefunden: {ergebnis['fehlend']}. Diese Koordinaten sind in der Datei leer. "
+                       "Trage sie von Hand ein oder prüfe die Schreibweise.")
+        st.dataframe(ergebnis["tabelle"], hide_index=True, height=280)
+        common.download("Koordinaten herunterladen", ergebnis["tabelle"],
+                        f"Koordinatorergebnisse_{ort.stadt}.xlsx", key="dl_koordinaten")
