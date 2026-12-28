@@ -8,15 +8,15 @@ import datetime
 import matplotlib.pyplot as plt
 
 import streamlit as st
-from streamlit_folium import st_folium
 
-import apps.functions as functions
-from apps.open_meteo import fetch_weather, WeatherError
+from core import calculations
+from core.export import to_excel
+from ui import common
+from core.open_meteo import WeatherError
 
 
 # %% Datenimport
 
-countries = pd.read_json("apps/Daten/countries")
 holidays = {
             datetime.date(2019, 1, 1): "Neujahr",
             datetime.date(2019, 4, 15): "Karfreitag",
@@ -40,42 +40,7 @@ def app():
 
 
 # %% Eingabe Jahr und Standort
-    sel_col, disp_col = st.columns(2)
-
-    # Linke Seite
-    country = sel_col.selectbox('Land', options=countries.columns)
-    st.session_state["city"] = sel_col.text_input('Stadt:',)
-    st.session_state["year"] = sel_col.slider('Jahr:', min_value=1980, max_value=2024, value=2004)
-          
-    st.session_state["Koordinaten"] = functions.location_coordinates(st.session_state["city"], country)
-    
-    st.session_state["date_time_index"] = pd.date_range(start="{}-01-01".format(st.session_state["year"]),
-                                                        end="{}-12-31 23:00".format(st.session_state["year"]),
-                                                        freq="h")
-    
-    sel_col.markdown("<h3 style='text-align: center; color: red;'>Die Koordinaten von {} lauten:</h3>".format(st.session_state["city"]), unsafe_allow_html=True)
-    sel_col.markdown("""
-                    <ul style='list-style-type:disc'>
-                      <li>Breitengrad: {}°</li>
-                      <li>Längengrad: {}°</li>
-                    </ul>     
-                """.format(round(st.session_state["Koordinaten"].latitude,2),
-                            round(st.session_state["Koordinaten"].longitude,2)),
-                unsafe_allow_html=True)
-            
-    #  Rechte Spalte
-    m = functions.create_map(city=st.session_state["city"],
-                              latitude=st.session_state["Koordinaten"].latitude,
-                              longitude=st.session_state["Koordinaten"].longitude)
-    with disp_col:
-            st_folium(m, width=700, height=350)
-    
-    st.session_state["date_time_index"] = pd.date_range(start="{}-01-01".format(st.session_state["year"]),
-                                                        end="{}-12-31 23:00".format(st.session_state["year"]),
-                                                        freq="h")
-
-
-# %% Eingabe Bedarf
+    common.location_picker()
 
     left, right = st.columns(2)
     with left.expander("Strombedarf in kWh", expanded=False):
@@ -142,7 +107,7 @@ def app():
         
     if start_bdew_calculation:
         try:
-            weather = fetch_weather(lat=st.session_state["Koordinaten"].latitude,
+            weather = common.load_weather(lat=st.session_state["Koordinaten"].latitude,
                                     lon=st.session_state["Koordinaten"].longitude,
                                     year=st.session_state["year"])
         except WeatherError as error:
@@ -150,20 +115,20 @@ def app():
             st.stop()
         st.session_state["Temperatur"] = weather["temperature_2m"]
         
-        st.session_state["heat_demand"] = functions.bdew_heat_demand(year=st.session_state["year"], 
+        st.session_state["heat_demand"] = calculations.bdew_heat_demand(year=st.session_state["year"], 
                                                                      building_class=4, 
                                                                      ann_demands_per_type=heat_demand_data, 
                                                                      holidays=holidays,
                                                                      temperature=st.session_state["Temperatur"])
         
-        st.session_state["elec_demand"] = functions.bdew_electricity_demand(year=st.session_state["year"],
+        st.session_state["elec_demand"] = calculations.bdew_electricity_demand(year=st.session_state["year"],
                                                                             holidays=holidays,
                                                                             ann_el_demand_per_sector=elec_demand_data)
         
         df = pd.DataFrame({"Datum": st.session_state["date_time_index"],
                            "Wärmebedarf": st.session_state["heat_demand"].sum(axis=1),
                            "Strombedarf": st.session_state["elec_demand"].sum(axis=1)})
-        result = functions.to_excel(df)
+        result = to_excel(df)
         
         d1, d2, d3, d4, d5 = st.columns(5)
         d3.download_button(label='📥 Download BDEW Lastprofile',

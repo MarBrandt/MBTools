@@ -4,12 +4,13 @@
 import pandas as pd
 import plotly.express as px
 import numpy as np
-from streamlit_folium import st_folium
 
 import streamlit as st
 
-import apps.functions as functions
-from apps.open_meteo import fetch_weather, WeatherError
+from core import calculations
+from core.export import to_excel
+from ui import common
+from core.open_meteo import WeatherError
 
 
 # %% Datenimport
@@ -49,12 +50,11 @@ EXPORT_NAMES = {
     "soil_moisture_100_to_255cm": "Bodenfeuchte 100–255 cm in m³/m³",
 }
 
-feed_flow_data = pd.read_json("apps/Daten/Vorlauftemperaturdaten")
-turbine_model = pd.read_json("apps/Daten/Windkraftanlagen") 
-power_curves = pd.read_csv("apps/Daten/wind_power_curves.csv")
+feed_flow_data = pd.read_json("data/Vorlauftemperaturdaten")
+turbine_model = pd.read_json("data/Windkraftanlagen") 
+power_curves = common.load_power_curves()
 # nur Turbinen anbieten, für die eine Leistungskurve vorliegt
 turbines = [name for name in turbine_model[0] if name.replace(" ", ".") in power_curves.columns]
-countries = pd.read_json("apps/Daten/countries")
 
 def app():
     st.markdown("<h1 style='text-align: center; color: red;'>Rechner für erneuerbare Energien</h1>", unsafe_allow_html=True)
@@ -72,44 +72,15 @@ def app():
 # %% Umgebungsdaten
 
     with st.expander("Umgebungsdaten", expanded=False):
-        sel_col, disp_col = st.columns(2)
+        common.location_picker()
 
-        # Linke Seite
-        country = sel_col.selectbox('Land', options=countries.columns)
-        st.session_state["city"] = sel_col.text_input('Stadt:',)
-        st.session_state["year"] = sel_col.slider('Jahr:', min_value=1980, max_value=2024, value=2004)
-              
-        st.session_state["Koordinaten"] = functions.location_coordinates(st.session_state["city"], country)
-        
-        st.session_state["date_time_index"] = pd.date_range(start="{}-01-01".format(st.session_state["year"]),
-                                                            end="{}-12-31 23:00".format(st.session_state["year"]),
-                                                            freq="h")
-        
-        sel_col.markdown("<h3 style='text-align: center; color: red;'>Die Koordinaten von {} lauten:</h3>".format(st.session_state["city"]), unsafe_allow_html=True)
-        sel_col.markdown("""
-                        <ul style='list-style-type:disc'>
-                          <li>Breitengrad: {}°</li>
-                          <li>Längengrad: {}°</li>
-                        </ul>     
-                    """.format(round(st.session_state["Koordinaten"].latitude,2),
-                               round(st.session_state["Koordinaten"].longitude,2)),
-                    unsafe_allow_html=True)
-                
-        #  Rechte Spalte
-        m = functions.create_map(city=st.session_state["city"],
-                                 latitude=st.session_state["Koordinaten"].latitude,
-                                 longitude=st.session_state["Koordinaten"].longitude)
-        with disp_col:
-            st_folium(m, width=700, height=350)
-        
-        # weiter in der Mitte
         st.text("")
         col1, col2, col3 , col4, col5 = st.columns(5)
         start_weather_download = col3.button('Wetterdaten laden!')
         
         if start_weather_download:
             try:
-                weather = fetch_weather(lat=st.session_state["Koordinaten"].latitude,
+                weather = common.load_weather(lat=st.session_state["Koordinaten"].latitude,
                                         lon=st.session_state["Koordinaten"].longitude,
                                         year=st.session_state["year"],
                                         tilt=0, azimuth=180)
@@ -127,7 +98,7 @@ def app():
             metric3.metric(label="min. Temperatur", value=np.round(np.min(st.session_state["Umgebungstemperatur"]["Umgebungstemperatur"]),decimals=2), delta="°C")
             metric4.metric(label="∅ Temperatur", value=np.round(np.average(st.session_state["Umgebungstemperatur"]["Umgebungstemperatur"]),decimals=2), delta="°C")
 
-            df_umgebung = functions.to_excel(st.session_state["Wetterdaten"])
+            df_umgebung = to_excel(st.session_state["Wetterdaten"])
             metric3.download_button(label='📥 Download Wetterdaten {}'.format(st.session_state["city"]),
                                     data=df_umgebung,
                                     file_name= 'Umgebungsdaten_{}_{}.xlsx'.format(st.session_state["city"], st.session_state["year"]))
@@ -147,7 +118,7 @@ def app():
                                         options=feed_flow_data.columns)
         
         if "Umgebungstemperatur" in st.session_state:
-            st.session_state['Vorlauftemperatur'] = pd.DataFrame({"Vorlauftemperatur": functions.vorlauftemperatur(x=feed_flow_data[feed_flow_curve]['Umgebungstemperaturkennlinie'],
+            st.session_state['Vorlauftemperatur'] = pd.DataFrame({"Vorlauftemperatur": calculations.vorlauftemperatur(x=feed_flow_data[feed_flow_curve]['Umgebungstemperaturkennlinie'],
                                                                                        y=feed_flow_data[feed_flow_curve]['Vorlauftemperaturkennlinie'],
                                                                                        umgebungstemperatur=st.session_state['Umgebungstemperatur']['Umgebungstemperatur']),
                                                                   "Datum": st.session_state["date_time_index"]}).set_index("Datum")
@@ -157,7 +128,7 @@ def app():
             metric3.metric(label="min. Temperatur", value=np.round(np.min(st.session_state["Vorlauftemperatur"]["Vorlauftemperatur"]),decimals=2), delta="°C")
             metric4.metric(label="∅ Temperatur", value=np.round(np.average(st.session_state["Vorlauftemperatur"]["Vorlauftemperatur"]),decimals=2), delta="°C")
             
-            df_vorlauf = functions.to_excel(st.session_state["Vorlauftemperatur"])
+            df_vorlauf = to_excel(st.session_state["Vorlauftemperatur"])
             metric3.download_button(label='📥 Download Vorlauftemperatur',
                                data=df_vorlauf,
                                file_name= 'Vorlauftemperatur_{}_{}.xlsx'.format(st.session_state["city"], st.session_state["year"]))
@@ -231,7 +202,7 @@ def app():
         if start_pv_st_calc:
             temperature_level = st.session_state.get('Austrittstemperatur_Solarthermie')
             try:
-                weather = fetch_weather(lat=st.session_state["Koordinaten"].latitude,
+                weather = common.load_weather(lat=st.session_state["Koordinaten"].latitude,
                                         lon=st.session_state["Koordinaten"].longitude,
                                         year=st.session_state["year"],
                                         tilt=st.session_state["Neigung"],
@@ -249,12 +220,12 @@ def app():
                 if st.session_state["pv_type"] == "Berechnung nach Fläche":
                     module_area = st.session_state["pv_area"] * st.session_state["pv_area_usage"]
                     st.session_state["pv_nominal"] = module_area * st.session_state["pv_eta"]   # kWp
-                    pv = functions.pv_power(irradiance, eta_pv=st.session_state["pv_eta"]) * module_area
+                    pv = calculations.pv_power(irradiance, eta_pv=st.session_state["pv_eta"]) * module_area
                 else:
                     st.session_state["pv_nominal"] = st.session_state["installed_pv_power"]
                     pv = irradiance * st.session_state["pv_nominal"] * (1 - 0.16)
 
-                solar_thermal = functions.st_power(umgebungstemperatur=weather["temperature_2m"],
+                solar_thermal = calculations.st_power(umgebungstemperatur=weather["temperature_2m"],
                                                    vorlauftemperatur=temperature_level,
                                                    ruecklauftemperatur=st.session_state['Eintrittstemperatur_Solarthermie'],
                                                    irradiance=irradiance,
@@ -281,7 +252,7 @@ def app():
             df_pv_st = pd.DataFrame({"Datum": st.session_state["date_time_index"],
                                      "Photovoltaik [kW]": st.session_state["pv_st_output"]["Photovoltaik"],
                                      "Solarthermie [kW]": st.session_state["pv_st_output"]["Solarthermie"]}).set_index("Datum")            
-            excel_pv_st = functions.to_excel(df_pv_st)
+            excel_pv_st = to_excel(df_pv_st)
             
             d1, d2, d3, d4, d5 = st.columns(5)
             d3.download_button(label='📥 Download PV/ST-Ertrag',
@@ -305,13 +276,13 @@ def app():
         
         if start_wind_calc:
             try:
-                weather = fetch_weather(lat=st.session_state["Koordinaten"].latitude,
+                weather = common.load_weather(lat=st.session_state["Koordinaten"].latitude,
                                         lon=st.session_state["Koordinaten"].longitude,
                                         year=st.session_state["year"])
             except WeatherError as error:
                 st.error(str(error))
             else:
-                power, hub_speed = functions.wind_power(
+                power, hub_speed = calculations.wind_power(
                     weather,
                     hub_height=st.session_state["wind_height"],
                     power_curve=power_curves[st.session_state["wind_type"].replace(" ", ".")],
@@ -329,7 +300,7 @@ def app():
             metric3.metric(label="Produktion Windenergie", value=np.round(np.sum(st.session_state["wind_data"]["el. Leistung in kW"])/1000,decimals=2), delta="MWh")
             metric4.metric(label="Vollbenutzungsstunden", value=np.round(np.sum(st.session_state["wind_data"]["el. Leistung in kW"])/st.session_state["wind_power"],decimals=2), delta="VBH")
             
-            df_wind = functions.to_excel(st.session_state["wind_data"])
+            df_wind = to_excel(st.session_state["wind_data"])
             metric3.download_button(label='📥 Download Windkraft',
                                data=df_wind,
                                file_name= 'Ertrag Windkraft_{}_{}.xlsx'.format(st.session_state["city"], st.session_state["year"]))
@@ -355,7 +326,7 @@ def app():
                                "Solarthermie in kW": st.session_state["pv_st_output"]["Solarthermie"],
                                "Windkraft in kW": st.session_state["wind_data"]["el. Leistung in kW"]})
             
-            df_gesamt = functions.to_excel(df)
+            df_gesamt = to_excel(df)
             c3.download_button(label='📥 Download Wetterdaten',
                                data=df_gesamt,
                                file_name= 'Wetterdaten_{}_{}.xlsx'.format(st.session_state["city"], st.session_state["year"]))

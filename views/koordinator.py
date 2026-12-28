@@ -8,9 +8,10 @@ import datetime
 import matplotlib.pyplot as plt
 
 import streamlit as st
-from streamlit_folium import st_folium
 
-import apps.functions as functions
+from core import calculations
+from core.export import to_excel
+from ui import common
 
 
 # %% App
@@ -33,17 +34,13 @@ def app():
         country = "Germany"
         
         st.session_state["city"] = disp_col.text_input('Stadt:',)
-        st.session_state["Ortschaft"] = functions.location_coordinates(st.session_state["city"], country)
-        
-        #  Rechte Spalte
-        m = functions.create_map(city=st.session_state["city"],
-                                  latitude=st.session_state["Ortschaft"].latitude,
-                                  longitude=st.session_state["Ortschaft"].longitude)
+        coordinates = common.location_coordinates(st.session_state["city"], country)
+        if coordinates is None:
+            st.error("Ort nicht gefunden.")
+            st.stop()
         with disp_col:
-            st_folium(m, width=700, height=350)
-        
-        
-# %% Einlesen der Adressen
+            common.show_map(st.session_state["city"], coordinates)
+
     with st.container():
         st.write("")
         st.markdown("<h3 style='text-align: center; color: red;'>Schritt 2: Lade eine Liste mit den Straßennamen und Hausnummern hoch:</h3>", unsafe_allow_html=True)
@@ -78,18 +75,18 @@ def app():
                 for index, row in df.iterrows():
                     progress_bar.progress(0 + i/len(hnr))
                     try:
-                        coordinates = functions.find_location("{}, {} {}".format(st.session_state["city"], row[street_column], row[hnr_column]), country)
-                        df["longitude"][i] = coordinates.longitude
-                        df["latitude"][i] = coordinates.latitude
+                        coordinates = common.location_coordinates("{}, {} {}".format(st.session_state["city"], row[street_column], row[hnr_column]), country)
+                        df.loc[index, "longitude"] = coordinates.longitude
+                        df.loc[index, "latitude"] = coordinates.latitude
                         i += 1
                         
                     except:
-                        df["longitude"][i] = np.nan
-                        df["latitude"][i] = np.nan
+                        df.loc[index, "longitude"] = np.nan
+                        df.loc[index, "latitude"] = np.nan
                         n += 1
                         i += 1
                 
-                result = functions.to_excel(df)
+                result = to_excel(df)
                 if n > 0:
                     st.write("Insgesamt konnten {} Adressen nicht gefunden werden. Im Ausgabedatensatz werden bei diesen Adressen keine Koordinaten angegeben. Füge Sie per Hand ein oder prüfe deine Eingaben".format(n))
                 

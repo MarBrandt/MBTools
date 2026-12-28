@@ -7,27 +7,18 @@ import numpy as np
 import matplotlib.pyplot as plt
 import streamlit as st
 
-import apps.functions as functions
+from core import calculations
+from core.export import to_excel
+from ui import common
 
 
 def app():
     # %% Datenimport
 
-    power_curves = pd.DataFrame(pd.read_csv("apps/Daten/wind_power_curves.csv"))
-    power_curves["Windgeschwindigkeit in m/s"] = power_curves["speed"]
-    power_curves.set_index("Windgeschwindigkeit in m/s", inplace=True)
-    power_curves.drop("speed", axis=1, inplace=True)
-    
-    for entry in power_curves.columns:
-        x = entry.split(".")
-        y = " ".join(x)
-        print(" ".join(x))
-        
-        power_curves.rename(columns={entry: y}, inplace=True)
-        
-    
-    # %% App
-    
+    power_curves = common.load_power_curves().set_index("speed")
+    power_curves.index.name = "Windgeschwindigkeit in m/s"
+    power_curves.columns = [name.replace(".", " ") for name in power_curves.columns]
+
     st.markdown("<h1 style='text-align: center; color: red;'>Leistungskurven von Windenergieanlagen</h1>", unsafe_allow_html=True)
     st.markdown("<center>Wähle verschiedene Windkraftanlagen aus und vergleiche die Leistungskurven (Daten von <a href='https://www.renewables.ninja/' target='_blank'>renewables.ninja</a>)</center>", unsafe_allow_html=True)
 
@@ -40,7 +31,7 @@ def app():
         
     col1, col2, col3, col4, col5 = st.columns(5)
     col3.download_button(label="Datensatz herunterladen!",
-                         data=functions.convert_df(power_curves),
+                         data=power_curves.to_csv().encode('utf-8'),
                          file_name='Leistungskurven_Windkraft.csv',
                          mime='text/csv',
                          )
