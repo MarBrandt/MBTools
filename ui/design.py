@@ -23,6 +23,8 @@ VERLAUF = {
     STROM: [[0, SCHWARZ], [1, STROM]],
     WAERME: [[0, SCHWARZ], [0.55, WAERME], [1, "#FFB9A8"]],
     ORANGE: [[0, SCHWARZ], [0.6, ORANGE], [1, "#FFE3D3"]],
+    BLAU: [[0, SCHWARZ], [0.55, BLAU], [1, "#D6F0FF"]],
+    GRAU: [[0, SCHWARZ], [0.5, GRAU], [1, "#FFFFFF"]],
 }
 
 MONATE = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"]
@@ -90,6 +92,20 @@ def eingabe(key, vorgabe):
     return key
 
 
+def umschalter(element, titel, namen, key, **optionen):
+    """Auswahl per Schaltfläche (st.pills oder st.segmented_control), die sich nicht abwählen lässt."""
+    key = eingabe(key, namen[0])
+    zuletzt = "zuletzt_" + key
+
+    def nicht_leer():
+        if st.session_state[key] is None:
+            st.session_state[key] = st.session_state.get(zuletzt, namen[0])
+
+    wahl = element(titel, namen, key=key, on_change=nicht_leer, **optionen)
+    st.session_state[zuletzt] = wahl
+    return wahl
+
+
 def zahl(wert, einheit="", stellen=2):
     """1234.5 -> 1.234,50"""
     if not np.isfinite(wert):
@@ -99,9 +115,9 @@ def zahl(wert, einheit="", stellen=2):
 
 
 def kennzahlen(*werte):
-    """Je Kennzahl eine Karte: (Bezeichnung, Wert, Einheit)"""
+    """Je Kennzahl eine Karte: (Bezeichnung, Wert, Einheit); Texte werden unverändert gezeigt"""
     for spalte, (name, wert, einheit) in zip(st.columns(len(werte)), werte):
-        spalte.metric(name, zahl(wert, einheit))
+        spalte.metric(name, wert if isinstance(wert, str) else zahl(wert, einheit))
 
 
 # %% Diagramme
@@ -135,29 +151,43 @@ def _kurve(reihe, name, einheit, farbe):
                       hovertemplate="%{x|%d.%m.%Y %H:%M}<br><b>%{y:,.2f} " + einheit + "</b><extra></extra>")
 
 
-def jahresdiagramm(reihe, name, einheit, farbe, key):
-    """Stundenwerte eines Jahres als Verlauf oder als Jahresbild (Tage x Stunden)."""
+def bild_verlauf(reihe, name, einheit, farbe):
+    fig = go.Figure(_kurve(reihe, name, einheit, farbe))
+    _layout(fig, 340)
+    _zeitachse(fig, reihe.index)
+    fig.update_yaxes(title=einheit)
+    return fig
+
+
+def bild_jahr(reihe, einheit, farbe):
+    """Tage waagerecht, Uhrzeit senkrecht, Farbe = Wert"""
+    tage = reihe.index[::24]
+    fig = go.Figure(go.Heatmap(
+        x=tage, y=list(range(24)), z=reihe.to_numpy(dtype=float).reshape(-1, 24).T, colorscale=VERLAUF[farbe],
+        colorbar=dict(thickness=10, outlinewidth=0, title=dict(text=einheit)),
+        hovertemplate="%{x|%d.%m.%Y}, %{y} Uhr<br><b>%{z:,.2f} " + einheit + "</b><extra></extra>"))
+    _layout(fig, 340)
+    _zeitachse(fig, tage)
+    fig.update_yaxes(title="Uhrzeit (UTC)", tickvals=[0, 6, 12, 18, 23], showgrid=False)
+    return fig
+
+
+def diagrammkarte(titel, ansichten, key):
+    """Karte mit Titel und Umschalter. ansichten: {Name: Funktion, die das Diagramm liefert}, die erste ist Standard."""
+    namen = list(ansichten)
     with karte(f"diagramm_{key}"):
-        titel, wahl = st.columns([3, 2], vertical_alignment="center")
-        titel.markdown(f"**{name} in {einheit}**")
-        with wahl.container(horizontal=True, horizontal_alignment="right"):
-            ansicht = st.segmented_control("Ansicht", ["Verlauf", "Jahresbild"],
-                                           key=eingabe(f"ansicht_{key}", "Verlauf"), label_visibility="collapsed")
-        if ansicht == "Jahresbild":
-            werte = reihe.to_numpy(dtype=float).reshape(-1, 24).T
-            tage = reihe.index[::24]
-            fig = go.Figure(go.Heatmap(
-                x=tage, y=list(range(24)), z=werte, colorscale=VERLAUF[farbe],
-                colorbar=dict(thickness=10, outlinewidth=0, title=dict(text=einheit)),
-                hovertemplate="%{x|%d.%m.%Y}, %{y} Uhr<br><b>%{z:,.2f} " + einheit + "</b><extra></extra>"))
-            _layout(fig, 340)
-            _zeitachse(fig, tage)
-            fig.update_yaxes(title="Uhrzeit (UTC)", tickvals=[0, 6, 12, 18, 23], showgrid=False)
-        else:
-            fig = go.Figure(_kurve(reihe, name, einheit, farbe))
-            _layout(fig, 340)
-            _zeitachse(fig, reihe.index)
-        st.plotly_chart(fig, width="stretch", theme=None, config=CONFIG, key=f"plot_{key}")
+        links, rechts = st.columns([1, 1], vertical_alignment="center")
+        links.markdown(f"**{titel}**")
+        with rechts.container(horizontal=True, horizontal_alignment="right"):
+            wahl = umschalter(st.segmented_control, "Ansicht", namen, f"ansicht_{key}", label_visibility="collapsed")
+        st.plotly_chart(ansichten[wahl](), width="stretch", theme=None, config=CONFIG, key=f"plot_{key}_{wahl}")
+
+
+def jahresdiagramm(reihe, name, einheit, farbe, key):
+    """Stundenwerte eines Jahres als Verlauf oder als Jahresbild."""
+    diagrammkarte(name, {
+        "Verlauf": lambda: bild_verlauf(reihe, name, einheit, farbe),
+        "Jahresbild": lambda: bild_jahr(reihe, einheit, farbe)}, key)
 
 
 def lastgaenge(reihen, key):

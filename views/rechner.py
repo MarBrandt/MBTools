@@ -4,42 +4,8 @@ import pandas as pd
 import streamlit as st
 
 from core import calculations
-from ui import common, design
-
-# Spaltennamen im Excel-Download der Wetterdaten
-EXPORT_NAMES = {
-    "temperature_2m": "Umgebungstemperatur in °C",
-    "diffuse_radiation": "Diffusstrahlung in W/m²",
-    "direct_radiation": "Direktstrahlung in W/m²",
-    "wind_speed_10m": "Windgeschwindigkeit in m/s",
-    "relative_humidity_2m": "Relative Luftfeuchte in %",
-    "dew_point_2m": "Taupunkt in °C",
-    "surface_pressure": "Luftdruck am Boden in hPa",
-    "pressure_msl": "Luftdruck auf Meereshöhe in hPa",
-    "global_tilted_irradiance": "Globalstrahlung horizontal (GTI 0°) in W/m²",
-    "shortwave_radiation": "Globalstrahlung horizontal in W/m²",
-    "direct_normal_irradiance": "Direktnormalstrahlung in W/m²",
-    "wind_speed_100m": "Windgeschwindigkeit 100 m in m/s",
-    "wind_direction_10m": "Windrichtung 10 m in °",
-    "wind_direction_100m": "Windrichtung 100 m in °",
-    "wind_gusts_10m": "Windböen 10 m in m/s",
-    "precipitation": "Niederschlag in mm",
-    "rain": "Regen in mm",
-    "snowfall": "Neuschnee in cm",
-    "snow_depth": "Schneehöhe in m",
-    "cloud_cover": "Bewölkung gesamt in %",
-    "cloud_cover_low": "Bewölkung tief in %",
-    "cloud_cover_mid": "Bewölkung mittel in %",
-    "cloud_cover_high": "Bewölkung hoch in %",
-    "soil_temperature_0_to_7cm": "Bodentemperatur 0–7 cm in °C",
-    "soil_moisture_0_to_7cm": "Bodenfeuchte 0–7 cm in m³/m³",
-    "soil_temperature_7_to_28cm": "Bodentemperatur 7–28 cm in °C",
-    "soil_moisture_7_to_28cm": "Bodenfeuchte 7–28 cm in m³/m³",
-    "soil_temperature_28_to_100cm": "Bodentemperatur 28–100 cm in °C",
-    "soil_moisture_28_to_100cm": "Bodenfeuchte 28–100 cm in m³/m³",
-    "soil_temperature_100_to_255cm": "Bodentemperatur 100–255 cm in °C",
-    "soil_moisture_100_to_255cm": "Bodenfeuchte 100–255 cm in m³/m³",
-}
+from ui import common, design, wetterbilder
+from ui.wetterbilder import EXPORT_NAMES
 
 # Kennwerte der Kollektoren: eta_k0, a1, a2
 KOLLEKTOREN = {"Flachkollektor": (0.773, 2.27, 0.018),
@@ -99,10 +65,9 @@ def wetter(ort):
         ergebnis = common.ergebnis_oder_hinweis("wetter", None, knopf)
         if ergebnis is None:
             return
-        temperaturen(ergebnis["temperatur"])
-        design.jahresdiagramm(ergebnis["temperatur"], "Umgebungstemperatur", "°C", design.ORANGE, key="wetter")
+        wetterbilder.anzeigen(ergebnis["tabelle"])
         alt = ergebnis["ort"]
-        common.download("Wetterdaten herunterladen", ergebnis["tabelle"],
+        common.download("Alle Wetterdaten herunterladen", ergebnis["tabelle"],
                         f"Umgebungsdaten_{alt.stadt}_{alt.jahr}.xlsx", key="dl_wetter")
 
 
