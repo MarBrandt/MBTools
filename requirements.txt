@@ -13,3 +13,5 @@ XlsxWriter==3.2.9
 protobuf~=6.33.5
 altair==6.0.0
 streamlit-folium==0.26.2
+CoolProp==8.2.0
+fluprodia==4.4

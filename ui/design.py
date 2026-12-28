@@ -216,3 +216,119 @@ def leistungskurven(kurven):
     fig.update_yaxes(title="Leistung in % der Nennleistung", rangemode="tozero")
     with karte("diagramm_kurven"):
         st.plotly_chart(fig, width="stretch", theme=None, config=CONFIG, key="plot_kurven")
+
+
+ZUSTANDSGROESSEN = {
+    "T": ("Temperatur", "°C", ",.2f"),
+    "p": ("Druck", "bar", ",.4~g"),
+    "h": ("Enthalpie", "kJ/kg", ",.1f"),
+    "s": ("Entropie", "kJ/(kg·K)", ",.4f"),
+}
+
+
+# Isolinien: (Name in der Legende, Einheit, Farbe, Strichart)
+ISOLINIEN = {
+    "T": ("Temperatur", "°C", ORANGE, "solid"),
+    "p": ("Druck", "bar", GRAU, "solid"),
+    "vol": ("Spez. Volumen", "m³/kg", BLAU, "dot"),
+    "Q": ("Dampfgehalt", "", MITTELGRAU, "solid"),
+    "h": ("Enthalpie", "kJ/kg", MITTELGRAU, "dash"),
+    "s": ("Entropie", "kJ/(kg·K)", MITTELGRAU, "dash"),
+}
+
+
+def _kurz(wert):
+    """0.01 -> 0,01 und 1000.0 -> 1000"""
+    return f"{wert:.10g}".replace(".", ",").replace("-", "−")
+
+
+def _ausschnitt(linie, punkt, x, y):
+    """Sichtbarer Bereich: Nassdampfgebiet und Zustandspunkt mit Rand; beim Druck als Zehnerlogarithmus"""
+    bereiche = []
+    # zusätzlicher Platz oben bzw. rechts für überhitzten Dampf, als Anteil des Nassdampfgebiets
+    for groesse, platz in ((x, 0.2), (y, 0.35)):
+        werte = np.concatenate([linie[groesse + "1"], linie[groesse + "2"]])
+        zustand = punkt[groesse] if punkt else None
+        if groesse == "p":
+            werte = np.log10(werte)
+            zustand = np.log10(zustand) if punkt else None
+            platz = 0.15
+        unten, oben = werte.min(), werte.max()
+        unten, oben = unten - 0.03 * (oben - unten), oben + platz * (oben - unten)
+        if punkt:
+            rand = 0.08 * (max(oben, zustand) - min(unten, zustand))
+            unten, oben = min(unten, zustand - rand), max(oben, zustand + rand)
+        bereiche.append((float(unten), float(oben)))
+    return bereiche
+
+
+def _beschriften(fig, linien, bereich_x, bereich_y, frei):
+    """Wert an jede Linie schreiben, sofern dort Platz ist. linien: [(x, y, Text, Farbe, Startstelle), ...]"""
+    belegt = list(frei)
+    for x, y, text, farbe, start in linien:
+        u = (np.asarray(x) - bereich_x[0]) / (bereich_x[1] - bereich_x[0])
+        v = (np.asarray(y) - bereich_y[0]) / (bereich_y[1] - bereich_y[0])
+        innen = np.flatnonzero((u > 0.03) & (u < 0.97) & (v > 0.03) & (v < 0.97))
+        if len(innen) < 2:
+            continue
+        # Stellen nach der sichtbaren Länge der Linie, nicht nach der Zahl der Stützpunkte
+        weg = np.concatenate([[0], np.cumsum(np.hypot(np.diff(u[innen]), np.diff(v[innen])))])
+        if weg[-1] < 0.06:
+            continue
+        breite = 0.0075 * len(text) + 0.008
+        for anteil in sorted(np.linspace(0.04, 0.96, 24), key=lambda a: abs(a - start)):
+            i = innen[np.searchsorted(weg, anteil * weg[-1])]
+            if all(abs(u[i] - a) > (breite + b) / 2 or abs(v[i] - c) > 0.045 for a, c, b in belegt):
+                belegt.append((u[i], v[i], breite))
+                fig.add_annotation(x=x[i], y=y[i], text=text, showarrow=False, bgcolor="#FFFFFF", borderpad=1,
+                                   font=dict(size=11, color=farbe))
+                break
+
+
+def zustandsdiagramm(linie, isolinien, punkt, x, y):
+    """Zustandsdiagramm mit Isolinien und Zustandspunkt, Druck logarithmisch.
+
+    linie: Siede- und Taulinie mit Spalten wie T1, T2; isolinien: siehe core.stoffdaten; punkt: dict oder None
+    """
+    (name_x, einheit_x, format_x), (name_y, einheit_y, format_y) = ZUSTANDSGROESSEN[x], ZUSTANDSGROESSEN[y]
+    hover = f"{name_x}: %{{x:{format_x}}} {einheit_x}<br>{name_y}: %{{y:{format_y}}} {einheit_y}"
+    bereich_x, bereich_y = _ausschnitt(linie, punkt, x, y)
+
+    def achse_y(werte):
+        return np.log10(werte) if y == "p" else np.asarray(werte)
+
+    fig = go.Figure()
+    texte = []
+    for groesse in ("Q", "h", "s", "vol", "p", "T"):
+        if groesse in (x, y):
+            continue
+        name, einheit, farbe, strich = ISOLINIEN[groesse]
+        for nr, (wert, df) in enumerate(isolinien[groesse]):
+            text = f"{_kurz(wert)} {einheit}".strip()
+            fig.add_trace(go.Scatter(
+                x=df[x].to_numpy(), y=df[y].to_numpy(), name=name, legendgroup=groesse, showlegend=nr == 0,
+                mode="lines", line=dict(color=farbe, width=1, dash=strich),
+                hovertemplate=f"<b>{name} {text}</b><br>{hover}<extra></extra>"))
+            texte.append((df[x].to_numpy(), achse_y(df[y].to_numpy()), f"x = {text}" if groesse == "Q" else text,
+                          GRAU if farbe == MITTELGRAU else farbe, {"Q": 0.3, "vol": 0.7, "T": 0.1 if y == "h" else 0.9}.get(groesse, 0.9)))
+    for nr, name, farbe in ((1, "Siedelinie", BLAU), (2, "Taulinie", WAERME)):
+        fig.add_trace(go.Scatter(x=linie[f"{x}{nr}"], y=linie[f"{y}{nr}"], name=name, mode="lines",
+                                 line=dict(color=farbe, width=3), hovertemplate=f"<b>{name}</b><br>{hover}<extra></extra>"))
+    frei = []
+    if punkt:
+        fig.add_trace(go.Scatter(x=[punkt[x]], y=[punkt[y]], name="Zustand", mode="markers",
+                                 marker=dict(color=SCHWARZ, size=14, line=dict(color="#FFFFFF", width=2)),
+                                 hovertemplate=f"<b>Zustand</b><br>{hover}<extra></extra>"))
+        frei.append(((punkt[x] - bereich_x[0]) / (bereich_x[1] - bereich_x[0]),
+                     (float(achse_y(punkt[y])) - bereich_y[0]) / (bereich_y[1] - bereich_y[0]), 0.03))
+    # wichtige Linien zuerst beschriften
+    _beschriften(fig, texte[::-1], bereich_x, bereich_y, frei)
+
+    _layout(fig, 640)
+    fig.update_layout(showlegend=True, hovermode="closest")
+    fig.update_xaxes(title=f"{name_x} {x} in {einheit_x}", range=bereich_x, zeroline=False, mirror=True)
+    fig.update_yaxes(title=f"{name_y} {y} in {einheit_y}", range=bereich_y, zeroline=False, showgrid=False,
+                     linecolor=MITTELGRAU, mirror=True)
+    if y == "p":
+        fig.update_yaxes(type="log", dtick=1, exponentformat="none", title="Druck p in bar (absolut)")
+    return fig

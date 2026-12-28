@@ -13,7 +13,7 @@ st.set_page_config(page_title='MB Tools',
                    initial_sidebar_state='expanded')
 
 from ui import common, design
-from views import koordinator, lastprofile, leistungskurven, rechner
+from views import koordinator, lastprofile, leistungskurven, rechner, stoffdaten
 
 st.markdown(design.CSS, unsafe_allow_html=True)
 
@@ -26,6 +26,7 @@ page = st.navigation([
     st.Page(rechner.app, title="Erneuerbare Energien", icon=":material/solar_power:", url_path="rechner", default=True),
     st.Page(lastprofile.app, title="BDEW-Lastprofile", icon=":material/electric_bolt:", url_path="lastprofile"),
     st.Page(leistungskurven.app, title="Leistungskurven", icon=":material/wind_power:", url_path="leistungskurven"),
+    st.Page(stoffdaten.app, title="Stoffdaten", icon=":material/water_drop:", url_path="stoffdaten"),
     st.Page(koordinator.app, title="Koordinator", icon=":material/location_on:", url_path="koordinator"),
 ])
 
