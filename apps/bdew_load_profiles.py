@@ -11,6 +11,7 @@ import streamlit as st
 from streamlit_folium import st_folium
 
 import apps.functions as functions
+from apps.open_meteo import fetch_weather, WeatherError
 
 
 # %% Datenimport
@@ -140,16 +141,14 @@ def app():
     start_bdew_calculation = col3.button('BDEW Lastprofile berechnen!')
         
     if start_bdew_calculation:
-        st.session_state["Temperaturdaten"] = functions.get_solar_data(lat=st.session_state["Koordinaten"].latitude, lon=st.session_state["Koordinaten"].longitude,
-                                                                   date_from='{}-01-01'.format(st.session_state["year"]), date_to='{}-12-31'.format(st.session_state["year"]),
-                                                                   dataset='merra2', capacity=1.0, system_loss=0.16, tracking=0,
-                                                                   tilt=0, azim=180)
-            
-        st.session_state["Temperaturdaten"].drop("electricity", axis=1, inplace=True)
-        st.session_state["Temperaturdaten"].drop("irradiance_diffuse", axis=1, inplace=True)
-        st.session_state["Temperaturdaten"].drop("irradiance_direct", axis=1, inplace=True)
-        
-        st.session_state["Temperatur"] = st.session_state["Temperaturdaten"]["temperature"]
+        try:
+            weather = fetch_weather(lat=st.session_state["Koordinaten"].latitude,
+                                    lon=st.session_state["Koordinaten"].longitude,
+                                    year=st.session_state["year"])
+        except WeatherError as error:
+            st.error(str(error))
+            st.stop()
+        st.session_state["Temperatur"] = weather["temperature_2m"]
         
         st.session_state["heat_demand"] = functions.bdew_heat_demand(year=st.session_state["year"], 
                                                                      building_class=4, 
