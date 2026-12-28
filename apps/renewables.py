@@ -51,6 +51,9 @@ EXPORT_NAMES = {
 
 feed_flow_data = pd.read_json("apps/Daten/Vorlauftemperaturdaten")
 turbine_model = pd.read_json("apps/Daten/Windkraftanlagen") 
+power_curves = pd.read_csv("apps/Daten/wind_power_curves.csv")
+# nur Turbinen anbieten, für die eine Leistungskurve vorliegt
+turbines = [name for name in turbine_model[0] if name.replace(" ", ".") in power_curves.columns]
 countries = pd.read_json("apps/Daten/countries")
 
 def app():
@@ -293,7 +296,7 @@ def app():
 
 # %% Windkraft
     with st.expander("Windkraft", expanded=False):
-        st.session_state["wind_type"] = st.selectbox('Turbinentyp:', options=list(turbine_model[0]))
+        st.session_state["wind_type"] = st.selectbox('Turbinentyp:', options=turbines)
         st.session_state["wind_height"] = st.number_input('Nabenhöhe [m]:', step=5, value=100, min_value=10, max_value=300)
         st.session_state["wind_power"] = st.number_input('Nennleistung [kW]:', step=100, value=2000)
         
@@ -301,21 +304,23 @@ def app():
         start_wind_calc = col3.button('Berechnung Windkraft starten!')
         
         if start_wind_calc:
-            st.session_state["wind_data"] = pd.DataFrame({"Datum": st.session_state["date_time_index"],
-                                                          "el. Leistung in kW": functions.get_wind_data(lat=st.session_state["Koordinaten"].latitude,
-                                                                                                        lon=st.session_state["Koordinaten"].longitude,
-                                                                                                        date_from='{}-01-01'.format(st.session_state["year"]),
-                                                                                                        date_to='{}-12-31'.format(st.session_state["year"]),
-                                                                                                        capacity=st.session_state["wind_power"],
-                                                                                                        height=st.session_state["wind_height"],
-                                                                                                        turbine=st.session_state["wind_type"])["electricity"],
-                                                          "Windgeschwindigkeit in m/s": functions.get_wind_data(lat=st.session_state["Koordinaten"].latitude,
-                                                                                                                lon=st.session_state["Koordinaten"].longitude,
-                                                                                                                date_from='{}-01-01'.format(st.session_state["year"]),
-                                                                                                                date_to='{}-12-31'.format(st.session_state["year"]),
-                                                                                                                capacity=st.session_state["wind_power"],
-                                                                                                                height=st.session_state["wind_height"],
-                                                                                                                turbine=st.session_state["wind_type"])["wind_speed"]})
+            try:
+                weather = fetch_weather(lat=st.session_state["Koordinaten"].latitude,
+                                        lon=st.session_state["Koordinaten"].longitude,
+                                        year=st.session_state["year"])
+            except WeatherError as error:
+                st.error(str(error))
+            else:
+                power, hub_speed = functions.wind_power(
+                    weather,
+                    hub_height=st.session_state["wind_height"],
+                    power_curve=power_curves[st.session_state["wind_type"].replace(" ", ".")],
+                    speed_steps=power_curves["speed"],
+                    nominal_power=st.session_state["wind_power"])
+                st.session_state["wind_data"] = pd.DataFrame({"Datum": weather.index,
+                                                              "el. Leistung in kW": power,
+                                                              "Windgeschwindigkeit in m/s": hub_speed},
+                                                             index=weather.index)
         
         if "wind_data" in st.session_state:
             
@@ -358,4 +363,4 @@ def app():
         st.markdown("<center>Du kannst hier alle Daten gesammelt herunterladen, sobald alle Berechnungen durchgeführt wurden</center>", unsafe_allow_html=True)
             
         
-    st.markdown("<center>Diese App benutzt Wetterdaten von <a href='https://open-meteo.com/' target='_blank'>Open-Meteo.com</a> sowie Daten von <a href='https://www.renewables.ninja/' target='_blank'>renewables.ninja</a></center>", unsafe_allow_html=True)
+    st.markdown("<center>Wetterdaten von <a href='https://open-meteo.com/' target='_blank'>Open-Meteo.com</a> (CC BY 4.0), Leistungskurven von <a href='https://www.renewables.ninja/' target='_blank'>renewables.ninja</a></center>", unsafe_allow_html=True)

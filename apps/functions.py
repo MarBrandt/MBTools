@@ -5,7 +5,7 @@ Created on Wed Feb 16 15:29:36 2022
 @author: Markus Brandt
 """
 
-from io import BytesIO, StringIO
+from io import BytesIO
 import pandas as pd
 import numpy as np
 
@@ -14,8 +14,6 @@ import datetime
 import demandlib.bdew as bdew
 import demandlib.particular_profiles as profiles
 
-import requests
-import json
 
 import streamlit as st
 
@@ -33,142 +31,22 @@ def convert_df(df):
     return df.to_csv().encode('utf-8')
 
 
-def get_solar_data(lat=51, lon=9, date_from='2019-01-01', date_to='2019-12-31',
-                   dataset='merra2', capacity=1.0, system_loss=0.16, tracking=0,
-                   tilt=35, azim=180):
+def wind_power(weather, hub_height, power_curve, speed_steps, nominal_power):
     '''
-    Parameter:
-    ----------
-    lat : numeric
-        Latitude
-    lon : numeric
-        Longitude
-    date_from : str
-        start date in the following form: '2019-01-01'
-        date_from and date_to must be in the same 
-    date_to : str
-        end date in the following form: '2019-12-31'
-        date_from and date_to must be in the same year
-    dataset : str
-        merra2 or sarah: MERRA (1980-2019) has global coverage, while 
-        CM-SAF-SARAH (2000-2015) covers only Europe but with higher quality.
-    capacity : numeric
-        Photovoltaik capacity in kW
-    system_loss : numeric
-    tracking : numeric
-        Tracking of photovoltaic.
-            - 0 = no tracking
-            - 1 = 1-axis (azimuth)
-            - 2 = 2-axis (tilt + azimuth)
-    tilt : numeric
-        How far the panel is inclined from the horizontal, in degrees. 
-        A tilt of 0° is a panel facing directly upwards, 
-        90° is a panel installed vertically, facing sideways.
-    azim : numeric
-        Compass direction the panel is facing (clockwise). 
-        An azimuth angle of 180 degrees means poleward facing, so for 
-        latitudes >=0 is interpreted as southwards facing, else
-        northwards facing.
-        
-    Returns:
-    --------
-    electricity : numeric
-        kW
-    irradiance_diffuse : numeric
-        kW/m²
-    irradiance_direct : numeric
-       kW/m²     
-    temperature : numeric 
-        °C
+    weather: DataFrame mit wind_speed_10m und wind_speed_100m in m/s
+    power_curve: relative Leistung (0..1) zu den Windgeschwindigkeiten speed_steps
+    Rückgabe: (Leistung in kW, Windgeschwindigkeit auf Nabenhöhe in m/s)
     '''
-    token = '7300166e11bf11983dfc4d93cd81d6ce4c5bbe41'
-    api_base = 'https://www.renewables.ninja/api/'
-    
-    s = requests.session()
-    s.headers = {'Authorization': 'Token ' + token}
-
-    url = api_base + 'data/pv'
-    args = {
-        'lat': lat,
-        'lon': lon,
-        'date_from': date_from,
-        'date_to': date_to,
-        'dataset': dataset,
-        'capacity': capacity,
-        'system_loss': system_loss,
-        'tracking': tracking,
-        'tilt': tilt,
-        'azim': azim,
-        'format': 'json',
-        'raw': True
-    }
-    r = s.get(url, params=args)
-    parsed_response = json.loads(r.text)
-    data = pd.read_json(StringIO(json.dumps(parsed_response['data'])), orient='index')
-    return data
-
-
-@st.cache_data(show_spinner=False)
-def get_wind_data(lat=51, lon=9, date_from='2019-01-01', date_to='2019-12-31',
-                   dataset='merra2', capacity=1.0, height=10,
-                   turbine='Enercon E82 2000'):
-    '''    
-    Parameter:
-    ----------
-    lat : numeric
-        Latitude
-    lon : numeric
-        Longitude  
-    date_from : str
-        start date in the following form: '2019-01-01'
-        date_from and date_to must be in the same year 
-    date_to : str
-        end date in the following form: '2019-12-31'
-        date_from and date_to must be in the same year
-    dataset : str
-        merra2 or sarah: MERRA (1980-2019) has global coverage, while 
-        CM-SAF-SARAH (2000-2015) covers only Europe but with higher quality.
-    capacity : numeric
-        Windpower capacity in kW
-    height : numeric
-        The height of the turbine's tower, that is, how far the blades are
-        centred above the ground. Hub heights are limited to
-        between 10 and 150 m.
-    turbine : str
-        The model of wind turbine affects how much power is produced at
-        different wind speeds. Model names typically include the manufacturer,
-        the blade diameter (in metres) and the rated capacity (in kW or MW).
-        See renewables.ninja for all available turbines.
-        
-    Returns:
-    --------
-    electricity : numeric
-        kW
-    wind_speed : numeric
-        m/s
-    '''
-    token = '7300166e11bf11983dfc4d93cd81d6ce4c5bbe41'
-    api_base = 'https://www.renewables.ninja/api/'
-    
-    s = requests.session()
-    s.headers = {'Authorization': 'Token ' + token}   
-    url = api_base + 'data/wind'
-
-    args = {
-        'lat': lat,
-        'lon': lon,
-        'date_from': date_from,
-        'date_to': date_to,
-        'capacity': capacity,
-        'height': height,
-        'turbine': turbine,
-        'format': 'json',
-        'raw': True
-    }
-    r = s.get(url, params=args)
-    parsed_response = json.loads(r.text)
-    data = pd.read_json(StringIO(json.dumps(parsed_response['data'])), orient='index')
-    return data
+    v10 = weather["wind_speed_10m"].to_numpy(dtype=float)
+    v100 = weather["wind_speed_100m"].to_numpy(dtype=float)
+    valid = (v10 > 0) & (v100 > 0)
+    # Exponent des Potenzgesetzes je Stunde, auf 0..0,6 begrenzt (Ausreißer bei Schwachwind)
+    alpha = np.zeros(len(v10))
+    alpha[valid] = np.clip(np.log(v100[valid] / v10[valid]) / np.log(10), 0, 0.6)
+    v_hub = v100 * (hub_height / 100) ** alpha
+    power = np.interp(v_hub, speed_steps, power_curve, right=0) * nominal_power
+    return (pd.Series(power, index=weather.index),
+            pd.Series(v_hub, index=weather.index))
 
 
 @st.cache_data
