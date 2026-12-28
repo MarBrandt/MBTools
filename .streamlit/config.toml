@@ -1,0 +1,33 @@
+# Aussehen der App im GP-JOULE-Auftritt
+
+[server]
+enableStaticServing = true    # Schrift und Symbole aus dem Ordner static/
+
+[client]
+toolbarMode = "minimal"       # blendet das Streamlit-Menü aus
+
+[theme]
+base = "light"
+primaryColor = "#000000"
+backgroundColor = "#EFEFEF"
+secondaryBackgroundColor = "#F6F6F6"
+textColor = "#000000"
+borderColor = "#B2B2B2"
+linkColor = "#000000"
+font = "'Nunito Sans', sans-serif"
+headingFont = "'Nunito Sans', sans-serif"
+headingFontSizes = ["2rem", "1.25rem", "1rem"]
+headingFontWeights = [800, 800, 800]
+baseRadius = "4px"
+showWidgetBorder = true
+
+[theme.sidebar]
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F6F6F6"
+borderColor = "#B2B2B2"
+
+[[theme.fontFaces]]
+family = "Nunito Sans"
+url = "app/static/fonts/NunitoSans.woff2"
+weight = "200 1000"
+style = "normal"

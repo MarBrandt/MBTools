@@ -2,8 +2,8 @@ demandlib==0.2.2
 folium==0.20.0
 branca==0.8.2
 geopy==2.4.1
-matplotlib==3.10.8
 numpy==2.4.3
+openpyxl==3.1.5
 pandas==2.3.3
 Pillow==12.1.1
 plotly==6.6.0

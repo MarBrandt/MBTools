@@ -1,34 +1,9 @@
-# -*- coding: utf-8 -*-
-"""
-Created on Wed Feb 16 15:29:36 2022
-
-@author: Markus Brandt
-"""
-
-from io import BytesIO
-import pandas as pd
-import numpy as np
-
+"""Berechnungen ohne Oberfläche."""
 import datetime
 
+import numpy as np
+import pandas as pd
 import demandlib.bdew as bdew
-import demandlib.particular_profiles as profiles
-
-
-import streamlit as st
-
-from geopy.geocoders import Nominatim, OpenCage
-
-import folium
-from folium.features import LatLngPopup
-
-
-
-# %% Funktionen
-
-@st.cache_data
-def convert_df(df):
-    return df.to_csv().encode('utf-8')
 
 
 def wind_power(weather, hub_height, power_curve, speed_steps, nominal_power):
@@ -49,7 +24,6 @@ def wind_power(weather, hub_height, power_curve, speed_steps, nominal_power):
             pd.Series(v_hub, index=weather.index))
 
 
-@st.cache_data
 def pv_power(irradiance, eta_pv=0.17, eta_wr=0.98, system_loss=0.17):
     '''
     irradiance: Gesamtstrahlung auf der Modulebene in kW/m²
@@ -58,7 +32,6 @@ def pv_power(irradiance, eta_pv=0.17, eta_wr=0.98, system_loss=0.17):
     return irradiance * (1-system_loss) * eta_pv * eta_wr
 
 
-@st.cache_data
 def vorlauftemperatur(x,y,umgebungstemperatur):
     '''
     paramter
@@ -87,7 +60,7 @@ def vorlauftemperatur(x,y,umgebungstemperatur):
             t_u.append(t)
     return np.polyval(fit,t_u)
 
-@st.cache_data
+
 def st_power(umgebungstemperatur, vorlauftemperatur, ruecklauftemperatur,
              irradiance, eta_k0=0.73, a1=1.7, a2=0.016):
     '''
@@ -102,35 +75,6 @@ def st_power(umgebungstemperatur, vorlauftemperatur, ruecklauftemperatur,
     eta_k = np.where((irradiance > 0) & (eta_k > 0), eta_k, 0)
     return irradiance * eta_k
 
-
-@st.cache_data
-def location_coordinates(city, country):
-    geolocator = OpenCage(api_key="2c498a4de17a4cdb885695272a1dc15f")
-    coordinates = geolocator.geocode(city+','+ country, timeout=10)
-    return coordinates
-
-# @st.cache
-def create_map(city, longitude, latitude, zoom_start=10):
-    m=folium.Map([latitude, longitude], zoom_start=zoom_start)
-    m.add_child(LatLngPopup())
-    
-    folium.Marker(
-    location=[latitude, longitude],
-    popup=city,
-    ).add_to(m)
-    return m
-
-def to_excel(df):
-    output = BytesIO()
-    writer = pd.ExcelWriter(output, engine='xlsxwriter')
-    df.to_excel(writer, index=False, sheet_name='Sheet1')
-    workbook = writer.book
-    worksheet = writer.sheets['Sheet1']
-    format1 = workbook.add_format({'num_format': '#,##0.00'}) 
-    worksheet.set_column('A:A', None, format1)  
-    writer.close()
-    processed_data = output.getvalue()
-    return processed_data
 
 def bdew_heat_demand(year, building_class, ann_demands_per_type, holidays, temperature):
     demand = pd.DataFrame(
@@ -168,9 +112,3 @@ def bdew_electricity_demand(year, ann_el_demand_per_sector, holidays):
     e_slp = bdew.ElecSlp(year, holidays=holidays)
     demand = e_slp.get_scaled_power_profiles(ann_el_demand_per_sector).resample("h").mean()
     return demand
-
-
-def find_location(city, country):                                               # same function as location_coordinates but without streamlit cache -> to hide operation in app
-    geolocator = OpenCage(api_key="2c498a4de17a4cdb885695272a1dc15f")
-    coordinates = geolocator.geocode(city+','+ country, timeout=10)
-    return coordinates

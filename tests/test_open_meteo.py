@@ -1,5 +1,5 @@
-"""Schnelltest: python test_open_meteo.py"""
-from apps.open_meteo import fetch_weather
+"""Schnelltest: python -m tests.test_open_meteo"""
+from core.open_meteo import fetch_weather
 
 LAT, LON = 53.55, 10.0  # Hamburg
 
