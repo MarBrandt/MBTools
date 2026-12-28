@@ -9,9 +9,45 @@ from streamlit_folium import st_folium
 import streamlit as st
 
 import apps.functions as functions
+from apps.open_meteo import fetch_weather, WeatherError
 
 
 # %% Datenimport
+
+# Spaltennamen im Excel-Download der Wetterdaten
+EXPORT_NAMES = {
+    "temperature_2m": "Umgebungstemperatur in °C",
+    "diffuse_radiation": "Diffusstrahlung in W/m²",
+    "direct_radiation": "Direktstrahlung in W/m²",
+    "wind_speed_10m": "Windgeschwindigkeit in m/s",
+    "relative_humidity_2m": "Relative Luftfeuchte in %",
+    "dew_point_2m": "Taupunkt in °C",
+    "surface_pressure": "Luftdruck am Boden in hPa",
+    "pressure_msl": "Luftdruck auf Meereshöhe in hPa",
+    "global_tilted_irradiance": "Globalstrahlung horizontal (GTI 0°) in W/m²",
+    "shortwave_radiation": "Globalstrahlung horizontal in W/m²",
+    "direct_normal_irradiance": "Direktnormalstrahlung in W/m²",
+    "wind_speed_100m": "Windgeschwindigkeit 100 m in m/s",
+    "wind_direction_10m": "Windrichtung 10 m in °",
+    "wind_direction_100m": "Windrichtung 100 m in °",
+    "wind_gusts_10m": "Windböen 10 m in m/s",
+    "precipitation": "Niederschlag in mm",
+    "rain": "Regen in mm",
+    "snowfall": "Neuschnee in cm",
+    "snow_depth": "Schneehöhe in m",
+    "cloud_cover": "Bewölkung gesamt in %",
+    "cloud_cover_low": "Bewölkung tief in %",
+    "cloud_cover_mid": "Bewölkung mittel in %",
+    "cloud_cover_high": "Bewölkung hoch in %",
+    "soil_temperature_0_to_7cm": "Bodentemperatur 0–7 cm in °C",
+    "soil_moisture_0_to_7cm": "Bodenfeuchte 0–7 cm in m³/m³",
+    "soil_temperature_7_to_28cm": "Bodentemperatur 7–28 cm in °C",
+    "soil_moisture_7_to_28cm": "Bodenfeuchte 7–28 cm in m³/m³",
+    "soil_temperature_28_to_100cm": "Bodentemperatur 28–100 cm in °C",
+    "soil_moisture_28_to_100cm": "Bodenfeuchte 28–100 cm in m³/m³",
+    "soil_temperature_100_to_255cm": "Bodentemperatur 100–255 cm in °C",
+    "soil_moisture_100_to_255cm": "Bodenfeuchte 100–255 cm in m³/m³",
+}
 
 feed_flow_data = pd.read_json("apps/Daten/Vorlauftemperaturdaten")
 turbine_model = pd.read_json("apps/Daten/Windkraftanlagen") 
@@ -69,28 +105,19 @@ def app():
         start_weather_download = col3.button('Wetterdaten laden!')
         
         if start_weather_download:
-            st.session_state["Wetterdaten"] = functions.get_solar_data(lat=st.session_state["Koordinaten"].latitude, lon=st.session_state["Koordinaten"].longitude,
-                                                                       date_from='{}-01-01'.format(st.session_state["year"]), date_to='{}-12-31'.format(st.session_state["year"]),
-                                                                       dataset='merra2', capacity=1.0, system_loss=0.16, tracking=0,
-                                                                       tilt=0, azim=180)
-            st.session_state["Winddaten"] = functions.get_wind_data(lat=st.session_state["Koordinaten"].latitude,
-                                                                    lon=st.session_state["Koordinaten"].longitude,
-                                                                    date_from='{}-01-01'.format(st.session_state["year"]),
-                                                                    date_to='{}-12-31'.format(st.session_state["year"]))
-            
-            # st.write(st.session_state["Wetterdaten"])
-            st.session_state["Wetterdaten"].drop("electricity", axis=1, inplace=True)
-            st.session_state["Wetterdaten"]["Datum"] = st.session_state["date_time_index"]
-            st.session_state["Wetterdaten"].set_index("Datum")
-            st.session_state["Wetterdaten"]["Windgeschwindigkeit in m/s"] = st.session_state["Winddaten"]["wind_speed"]
-            st.session_state["Wetterdaten"]["irradiance_diffuse"] = st.session_state["Wetterdaten"]["irradiance_diffuse"]*1000
-            st.session_state["Wetterdaten"]["irradiance_direct"] = st.session_state["Wetterdaten"]["irradiance_direct"]*1000
-            st.session_state["Wetterdaten"].rename(columns={"irradiance_diffuse": "Diffusstrahlung in W/m²",
-                                                            "irradiance_direct": "Direktstrahlung in W/m²",
-                                                            "temperature": "Umgebungstemperatur in °C"}, inplace=True)
-                        
-            st.session_state["Umgebungstemperatur"] = pd.DataFrame({'Umgebungstemperatur': st.session_state["Wetterdaten"]['Umgebungstemperatur in °C']})
-            
+            try:
+                weather = fetch_weather(lat=st.session_state["Koordinaten"].latitude,
+                                        lon=st.session_state["Koordinaten"].longitude,
+                                        year=st.session_state["year"],
+                                        tilt=0, azimuth=180)
+            except WeatherError as error:
+                st.error(str(error))
+            else:
+                export = weather.rename(columns=EXPORT_NAMES)[list(EXPORT_NAMES.values())]
+                export.insert(0, "Datum", export.index)
+                st.session_state["Wetterdaten"] = export
+                st.session_state["Umgebungstemperatur"] = pd.DataFrame({'Umgebungstemperatur': weather["temperature_2m"]})
+
         if "Umgebungstemperatur" in st.session_state:
             metric1, metric2, metric3, metric4, metric5 = st.columns(5)
             metric2.metric(label="max. Temperatur", value=np.round(np.max(st.session_state["Umgebungstemperatur"]["Umgebungstemperatur"]),decimals=2), delta="°C")
@@ -327,4 +354,4 @@ def app():
         st.markdown("<center>Du kannst hier alle Daten gesammelt herunterladen, sobald alle Berechnungen durchgeführt wurden</center>", unsafe_allow_html=True)
             
         
-    st.markdown("<center>Diese App benutzt Daten von <a href='https://www.renewables.ninja/' target='_blank'>renewables.ninja</a></center>", unsafe_allow_html=True)
+    st.markdown("<center>Diese App benutzt Wetterdaten von <a href='https://open-meteo.com/' target='_blank'>Open-Meteo.com</a> sowie Daten von <a href='https://www.renewables.ninja/' target='_blank'>renewables.ninja</a></center>", unsafe_allow_html=True)
