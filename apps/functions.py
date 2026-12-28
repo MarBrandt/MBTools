@@ -171,59 +171,13 @@ def get_wind_data(lat=51, lon=9, date_from='2019-01-01', date_to='2019-12-31',
     return data
 
 
-def irradiance_global(irradiance_direct, irradiance_diffuse, tilt, albedo=0.2):
-    '''
-    parameter
-    ---------
-    irradiance_direct : numeric
-        direct radiation on a tilted area in kW/m²
-    irradiance_diffuse : numeric
-        diffuse radiation on a tilted area in kW/m²
-    tilt : numeric
-        How far the panel is inclined from the horizontal, in degrees. 
-        A tilt of 0° is a panel facing directly upwards, 
-        90° is a panel installed vertically, facing sideways.
-    albedo : numeric
-        Albedo is the measure of the diffuse reflection of solar radiation
-        
-    returns
-    -------
-    total irradiaten : numeric
-        total irradiation (sum of diffuse, direct and reflection)
-    '''
-    irradiance_refl = np.array(irradiance_diffuse) * albedo * (1 - np.cos(tilt)) / 2
-    irradiation = np.array(irradiance_direct) + np.array(irradiance_diffuse) + np.array(irradiance_refl)
-    return irradiation
-
-
 @st.cache_data
-def pv_power(irradiance_direct, irradiance_diffuse, eta_pv=0.17,
-             albedo=0.2, tilt=35, eta_wr=0.98, system_loss=0.17):
+def pv_power(irradiance, eta_pv=0.17, eta_wr=0.98, system_loss=0.17):
     '''
-    parameter
-    ---------
-    albedo : numeric 
-        Albedo is the measure of the diffuse reflection of solar radiation 
-        from 0, corresponding to a black body that absorbs all incident radiation, 
-        to 1, corresponding to a body that reflects all incident radiation. 
-    irradiation_direct : numeric
-        direct radiation on a tilted area in kW/m²
-    irradiation_diffuse : numeric
-        diffuse radiation on a tilted area in kW/m²
-    tilt : numeric
-        How far the panel is inclined from the horizontal, in degrees. 
-        A tilt of 0° is a panel facing directly upwards, 
-        90° is a panel installed vertically, facing sideways.
-    eta_wr : numeric
-        inverter efficiency
-    eta_pv : numeric
-        photovoltaic efficiency
-    returns
-    -------
-    pv_output : numeric
-        PV power output in kW/m²
+    irradiance: Gesamtstrahlung auf der Modulebene in kW/m²
+    Rückgabe: PV-Leistung in kW je m² Modulfläche
     '''
-    return irradiance_global(irradiance_direct, irradiance_diffuse, tilt) * (1-system_loss) * eta_pv * eta_wr
+    return irradiance * (1-system_loss) * eta_pv * eta_wr
 
 
 @st.cache_data
@@ -257,15 +211,18 @@ def vorlauftemperatur(x,y,umgebungstemperatur):
 
 @st.cache_data
 def st_power(umgebungstemperatur, vorlauftemperatur, ruecklauftemperatur,
-             irradiance_direct, irradiance_diffuse, tilt,
-             eta_k0=0.73, a1=1.7, a2=0.016):
-    np.seterr(divide='ignore', invalid='ignore')
-    E_global = irradiance_global(irradiance_direct, irradiance_diffuse, tilt)
-    T_kol = (np.array(vorlauftemperatur) + np.array(ruecklauftemperatur)) / 2
-    eta_k = eta_k0 - a1 * (np.array(T_kol) - np.array(umgebungstemperatur)) / (E_global*1000) \
-                    - a2 * (np.array(T_kol) - np.array(umgebungstemperatur))**2 / (E_global*1000)
-    eta_k[eta_k < 0] = 0
-    return E_global * eta_k
+             irradiance, eta_k0=0.73, a1=1.7, a2=0.016):
+    '''
+    irradiance: Gesamtstrahlung auf der Kollektorebene in kW/m²
+    Rückgabe: thermische Leistung in kW je m² Kollektorfläche
+    '''
+    irradiance = np.asarray(irradiance, dtype=float)
+    delta_t = (np.asarray(vorlauftemperatur) + np.asarray(ruecklauftemperatur)) / 2 - np.asarray(umgebungstemperatur)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        eta_k = eta_k0 - (a1 * delta_t + a2 * delta_t**2) / (irradiance * 1000)
+    # ohne Strahlung oder bei negativem Wirkungsgrad kein Ertrag
+    eta_k = np.where((irradiance > 0) & (eta_k > 0), eta_k, 0)
+    return irradiance * eta_k
 
 
 @st.cache_data

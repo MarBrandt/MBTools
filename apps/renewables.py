@@ -225,47 +225,51 @@ def app():
         start_pv_st_calc = col3.button('PV und Solarthermie berechnen!')
         
         # PV
-        if start_pv_st_calc == True:
-            pv_st_data = functions.get_solar_data(lat=st.session_state["Koordinaten"].latitude,
-                                                  lon=st.session_state["Koordinaten"].longitude,
-                                                  date_from='{}-01-01'.format(st.session_state["year"]),
-                                                  date_to='{}-12-31'.format(st.session_state["year"]),
-                                                  tilt=st.session_state["Neigung"],
-                                                  azim=st.session_state["Azimut"])
-            
-            if st.session_state["pv_type"] == "Berechnung nach Fläche":
-                st.session_state["pv_st_output"] = pd.DataFrame({"Photovoltaik": functions.pv_power(irradiance_direct=pv_st_data['irradiance_direct'],
-                                                                                                 irradiance_diffuse=pv_st_data['irradiance_diffuse'],
-                                                                                                 tilt=st.session_state["Neigung"],
-                                                                                                 eta_pv=st.session_state["pv_eta"]) * st.session_state["pv_area"] * st.session_state["pv_area_usage"],
-                                                                 "Solarthermie": functions.st_power(irradiance_direct=pv_st_data['irradiance_direct'],
-                                                                                             irradiance_diffuse=pv_st_data['irradiance_diffuse'],
-                                                                                             tilt=st.session_state["Neigung"],
-                                                                                             umgebungstemperatur=st.session_state["Umgebungstemperatur"]["Umgebungstemperatur"],
-                                                                                             vorlauftemperatur=st.session_state['Austrittstemperatur_Solarthermie'],
-                                                                                             ruecklauftemperatur=st.session_state['Eintrittstemperatur_Solarthermie'],
-                                                                                             eta_k0=st.session_state["eta_k0"], 
-                                                                                             a1=st.session_state["a1"],
-                                                                                             a2=st.session_state["a2"]) * st.session_state["sol_thermal_area"] * st.session_state["sol_thermal_area_usage"]})
-            else:
-                st.session_state["pv_st_output"] = pd.DataFrame({"Photovoltaik": pv_st_data['electricity'] * st.session_state["installed_pv_power"],
-                                                                 "Solarthermie": functions.st_power(irradiance_direct=pv_st_data['irradiance_direct'],
-                                                                                             irradiance_diffuse=pv_st_data['irradiance_diffuse'],
-                                                                                             tilt=st.session_state["Neigung"],
-                                                                                             umgebungstemperatur=st.session_state["Umgebungstemperatur"]["Umgebungstemperatur"],
-                                                                                             vorlauftemperatur=st.session_state['Austrittstemperatur_Solarthermie'],
-                                                                                             ruecklauftemperatur=st.session_state['Eintrittstemperatur_Solarthermie'],
-                                                                                             eta_k0=st.session_state["eta_k0"], 
-                                                                                             a1=st.session_state["a1"],
-                                                                                             a2=st.session_state["a2"]) * st.session_state["sol_thermal_area"] * st.session_state["sol_thermal_area_usage"]})
-            start_pv_st_calc = False
+        if start_pv_st_calc:
+            temperature_level = st.session_state.get('Austrittstemperatur_Solarthermie')
+            try:
+                weather = fetch_weather(lat=st.session_state["Koordinaten"].latitude,
+                                        lon=st.session_state["Koordinaten"].longitude,
+                                        year=st.session_state["year"],
+                                        tilt=st.session_state["Neigung"],
+                                        azimuth=st.session_state["Azimut"])
+            except WeatherError as error:
+                st.error(str(error))
+                weather = None
+
+            if weather is not None and (temperature_level is None or
+                    (np.ndim(temperature_level) > 0 and not temperature_level.index.equals(weather.index))):
+                st.warning("Bitte zuerst die Wetterdaten für dieses Jahr laden (Abschnitt Umgebungsdaten).")
+            elif weather is not None:
+                irradiance = weather["global_tilted_irradiance"] / 1000      # kW/m²
+
+                if st.session_state["pv_type"] == "Berechnung nach Fläche":
+                    module_area = st.session_state["pv_area"] * st.session_state["pv_area_usage"]
+                    st.session_state["pv_nominal"] = module_area * st.session_state["pv_eta"]   # kWp
+                    pv = functions.pv_power(irradiance, eta_pv=st.session_state["pv_eta"]) * module_area
+                else:
+                    st.session_state["pv_nominal"] = st.session_state["installed_pv_power"]
+                    pv = irradiance * st.session_state["pv_nominal"] * (1 - 0.16)
+
+                solar_thermal = functions.st_power(umgebungstemperatur=weather["temperature_2m"],
+                                                   vorlauftemperatur=temperature_level,
+                                                   ruecklauftemperatur=st.session_state['Eintrittstemperatur_Solarthermie'],
+                                                   irradiance=irradiance,
+                                                   eta_k0=st.session_state["eta_k0"],
+                                                   a1=st.session_state["a1"],
+                                                   a2=st.session_state["a2"])
+                solar_thermal = solar_thermal * st.session_state["sol_thermal_area"] * st.session_state["sol_thermal_area_usage"]
+
+                st.session_state["pv_st_output"] = pd.DataFrame({"Photovoltaik": pv,
+                                                                 "Solarthermie": solar_thermal},
+                                                                index=weather.index)
             
         if "pv_st_output" in st.session_state:
             
             metric1, metric2, metric3, metric4, metric5, metric6 = st.columns(6)
             metric1.metric(label="max. Leistung", value=np.round(np.max(st.session_state["pv_st_output"]["Photovoltaik"]),decimals=2), delta="kW")
             metric2.metric(label="Produktion Photovoltaik", value=np.round(np.sum(st.session_state["pv_st_output"]["Photovoltaik"])/1000,decimals=2), delta="MWh")
-            metric3.metric(label="Vollbenutzungsstunden", value=np.round(np.sum(st.session_state["pv_st_output"]["Photovoltaik"])/st.session_state["installed_pv_power"],decimals=2), delta="VBH")
+            metric3.metric(label="Vollbenutzungsstunden", value=np.round(np.sum(st.session_state["pv_st_output"]["Photovoltaik"])/st.session_state["pv_nominal"],decimals=2), delta="VBH")
             
             metric4.metric(label="max. Leistung", value=np.round(np.max(st.session_state["pv_st_output"]["Solarthermie"]),decimals=2), delta="kW")
             metric5.metric(label="Produktion Solarthermie", value=np.round(np.sum(st.session_state["pv_st_output"]["Solarthermie"])/1000,decimals=2), delta="MWh")
