@@ -74,10 +74,10 @@ def wirkungsgrad(art, ntu, r):
     if art == GLEICHSTROM:
         return -math.expm1(-ntu * (1 + r)) / (1 + r)
     if art == GEGENSTROM:
-        if abs(1 - r) < 1e-6:
+        if r == 1:
             return ntu / (1 + ntu)
-        e = math.exp(-ntu * (1 - r))
-        return (1 - e) / (1 - r * e)
+        e = -math.expm1(-ntu * (1 - r))     # genau auch für fast gleiche Wärmekapazitätsströme
+        return e / (1 - r + r * e)
     anzahl = int(ntu + 12 * math.sqrt(ntu) + 30)    # reiner Kreuzstrom, Reihe von Nußelt
     return float(np.sum(_poisson_rest(ntu, anzahl) * _poisson_rest(r * ntu, anzahl)) / (r * ntu))
 
@@ -123,30 +123,38 @@ def verlauf(art, t1, t2, w1, w2, ergebnis, punkte=101):
     x = np.linspace(0, 1, punkte)
     n1, n2 = ergebnis.ka / w1, ergebnis.ka / w2
     if art == GEGENSTROM:
-        links2, n2 = ergebnis.t2_aus, -n2       # Fluid 2 tritt links aus und strömt nach links
-    else:
-        links2 = t2
+        n2 = -n2                                # Fluid 2 tritt links aus und strömt nach links
     summe = n1 + n2
-    # Integral des Temperaturunterschieds, der mit exp(−summe · x) abklingt (oder beim Gegenstrom auch wächst)
-    integral = x if abs(summe) < 1e-9 else -np.expm1(-summe * x) / summe
-    unterschied = t1 - links2
-    return x, t1 - n1 * unterschied * integral, links2 + n2 * unterschied * integral
+
+    def integral(weg):
+        """Integral von exp(−|summe| · weg)"""
+        return weg if abs(summe) < 1e-9 else -np.expm1(-abs(summe) * weg) / abs(summe)
+
+    if summe >= 0:      # der Temperaturunterschied nimmt nach rechts ab: von links rechnen
+        links2 = ergebnis.t2_aus if art == GEGENSTROM else t2
+        unterschied = t1 - links2
+        return x, t1 - n1 * unterschied * integral(x), links2 + n2 * unterschied * integral(x)
+    # Er nimmt nach rechts zu (nur Gegenstrom): von rechts rechnen. Von links würden bei großer Fläche
+    # winzige Rundungsfehler exponentiell wachsen.
+    unterschied = ergebnis.t1_aus - t2
+    return x, ergebnis.t1_aus + n1 * unterschied * integral(1 - x), t2 - n2 * unterschied * integral(1 - x)
 
 
 def kreuzstromfeld(t1, t2, w1, w2, ka, n=60):
     """Temperaturen im reinen Kreuzstrom auf n × n Feldern: (Feld 1, Feld 2, Austritt 1 über y, Austritt 2 über x).
 
-    Fluid 1 strömt in x-Richtung (Spalten), Fluid 2 in y-Richtung (Zeilen). In jedem Feld gilt die Energiebilanz
-    mit den mittleren Temperaturen beider Fluide.
+    Fluid 1 strömt in x-Richtung (Spalten), Fluid 2 in y-Richtung (Zeilen). Innerhalb eines Feldes klingt der
+    Temperaturunterschied exponentiell ab, deshalb bleiben die Werte auch bei sehr großer Fläche plausibel.
     """
     a, b = ka / w1 / n, ka / w2 / n
+    mittel = -math.expm1(-(a + b)) / (a + b)    # mittlerer Unterschied im Feld, bezogen auf den am Eintritt
     feld1, feld2 = np.empty((n, n)), np.empty((n, n))
     ein1, ein2 = np.full(n, float(t1)), np.full(n, float(t2))   # Eintritt je Zeile bzw. je Spalte
     # Felder einer Diagonalen hängen nicht voneinander ab und werden gemeinsam berechnet
     for diagonale in range(2 * n - 1):
         zeile = np.arange(max(0, diagonale - n + 1), min(diagonale, n - 1) + 1)
         spalte = diagonale - zeile
-        unterschied = (ein1[zeile] - ein2[spalte]) / (1 + (a + b) / 2)
+        unterschied = (ein1[zeile] - ein2[spalte]) * mittel
         aus1, aus2 = ein1[zeile] - a * unterschied, ein2[spalte] + b * unterschied
         feld1[zeile, spalte], feld2[zeile, spalte] = (ein1[zeile] + aus1) / 2, (ein2[spalte] + aus2) / 2
         ein1[zeile], ein2[spalte] = aus1, aus2
