@@ -50,6 +50,8 @@ h2, h3 {text-transform: uppercase;}
 [data-testid="stMetricLabel"] p {color: #555759;}
 [data-testid="stMetricValue"] {font-weight: 800; font-size: 1.35rem;}
 [data-testid="stLogo"], [data-testid="stSidebarLogo"] {height: 3.4rem; max-width: none; margin-top: .75rem;}
+[data-testid="stSidebarHeader"] {height: auto; padding-top: 1.5rem;}
+[data-testid="stSidebarLogo"] {margin-top: 0;}
 
 /* Gelb nur für die aktive Seite und die Hauptaktion, immer mit schwarzer Schrift */
 [data-testid="stSidebarNavLink"] {border-radius: 4px; padding-top: .45rem; padding-bottom: .45rem;}
