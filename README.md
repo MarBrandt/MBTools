@@ -1,18 +1,36 @@
 # MB Tools
 
-Start:
+Web-App für Energieingenieure: liefert in Sekunden belastbare Größenordnungen und Stundenprofile für eigene Berechnungen. Eine genaue Planung ersetzt sie nicht.
 
+| Seite | Inhalt |
+|---|---|
+| Erneuerbare Energien | Wetterdaten sowie Erträge von Photovoltaik, Solarthermie und Windkraft für einen Ort und ein Jahr |
+| BDEW-Lastprofile | Stündlicher Strom- und Wärmebedarf aus Standardlastprofilen |
+| Heizkurve | Vor- und Rücklauftemperatur je nach Außentemperatur und Heizfläche, auch als Stundenprofil |
+| Wärmeübertrager | Auslegung, Nachrechnung und Temperaturverlauf verschiedener Bauarten |
+| Stoffdaten und Kreisprozesse | Stoffwerte, Gemische und Zustandsdiagramme, dazu Prozesse wie Wärmepumpe und Dampfkraft |
+| Leistungskurven | Vergleich von Windenergieanlagen |
+| Koordinator | Koordinaten zu einer Adressliste aus Excel, zum Beispiel für QGIS |
+
+Viele Ergebnisse lassen sich als Excel-Datei herunterladen.
+
+## Start (Windows)
+
+    .venv\Scripts\python.exe -m pip install -r requirements.txt
     .venv\Scripts\python.exe -m streamlit run main.py
 
-Vorher `.streamlit/secrets.toml` anlegen und den OpenCage-Schlüssel eintragen:
+Für die Ortssuche vorher `.streamlit/secrets.toml` anlegen und den OpenCage-Schlüssel eintragen:
 
     opencage_api_key = "..."
 
-- `core/` Berechnungen, Stoffdaten und Wetterabruf
-- `views/` eine Datei je Seite, „Stoffdaten und Kreisprozesse“ zusätzlich mit `gemische.py` und `prozesse.py`
-- `ui/common.py` Ortswahl, Karte, Zwischenspeicher, Ergebnisse
-- `ui/stoffeingabe.py` Eingabe und Diagramme der Stoffdaten
-- `ui/design.py` Farben, Karten, Kennzahlen, Diagramme
-- `static/` Schrift Nunito Sans (freie Lizenz, siehe OFL.txt) und Symbole
-- `.streamlit/config.toml` Farben und Schrift der Oberfläche
+## Aufbau
+
+- `main.py` Start und Navigation
+- `views/` Seiten
+- `core/` Berechnungen, Stoffdaten, Wetterabruf und Excel-Export
+- `ui/` Gestaltung und gemeinsame Bausteine
 - `data/` feste Tabellen
+- `static/` Schrift Nunito Sans (freie Lizenz, siehe `static/fonts/OFL.txt`) und Symbole
+- `.streamlit/config.toml` Farben und Schrift der Oberfläche
+
+Wetterdaten: [Open-Meteo](https://open-meteo.com/), Leistungskurven: [renewables.ninja](https://www.renewables.ninja/), Stoffdaten: [CoolProp](http://www.coolprop.org/)

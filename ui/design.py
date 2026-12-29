@@ -488,3 +488,48 @@ def bild_heizflaechen(kurven, norm_aussen, heizgrenze):
     _heizkurve_layout(fig, norm_aussen, heizgrenze)
     fig.update_yaxes(title="Vorlauftemperatur in °C")
     return fig
+
+
+def _stroemungspfeil(fig, x, y, stelle, richtung, farbe):
+    """Pfeilspitze auf der Linie; richtung: 1 = nach rechts, −1 = nach links"""
+    i = int(stelle * (len(x) - 1))
+    fig.add_annotation(x=x[i + richtung], y=y[i + richtung], ax=x[i - richtung], ay=y[i - richtung],
+                       xref="x", yref="y", axref="x", ayref="y", text="", showarrow=True, arrowhead=2,
+                       arrowsize=1.6, arrowwidth=2.5, arrowcolor=farbe)
+
+
+def bild_waermeuebertrager(verlaeufe):
+    """verlaeufe: [(Zusatz zum Namen, x von 0 bis 1, Temperatur warm, Temperatur kalt, Fluid 2 nach links?), ...];
+    der erste ist hervorgehoben"""
+    fig = go.Figure()
+    for nr, (zusatz, x, warm, kalt, nach_links) in enumerate(verlaeufe):
+        for name, werte, farbe, richtung in (("Warmes Fluid", warm, WAERME, 1),
+                                             ("Kaltes Fluid", kalt, BLAU, -1 if nach_links else 1)):
+            fig.add_trace(go.Scatter(x=x * 100, y=werte, name=f"{name}{zusatz}", mode="lines",
+                                     line=dict(color=farbe, width=3 if nr == 0 else 2, dash="dash" if nr else "solid"),
+                                     hovertemplate="%{y:,.1f} °C"))
+            for stelle in (0.25, 0.75):
+                _stroemungspfeil(fig, x * 100, werte, stelle, richtung, farbe)
+    _layout(fig, 480)
+    fig.update_layout(hovermode="x unified", showlegend=True)
+    fig.update_xaxes(title="Anteil der Übertragungsfläche in %", hoverformat=",.0f", ticksuffix="", range=[0, 100],
+                     zeroline=False)
+    fig.update_yaxes(title="Temperatur in °C", zeroline=False)
+    return fig
+
+
+def bild_kreuzstrom(feld_warm, feld_kalt, t_min, t_max):
+    """Temperaturkarten beider Fluide mit gemeinsamer Farbskala"""
+    fig = make_subplots(rows=1, cols=2, horizontal_spacing=0.09,
+                        subplot_titles=("Warmes Fluid, strömt nach rechts", "Kaltes Fluid, strömt nach oben"))
+    stellen = (np.arange(len(feld_warm)) + 0.5) / len(feld_warm) * 100
+    for spalte, feld in enumerate((feld_warm, feld_kalt), start=1):
+        fig.add_trace(go.Heatmap(x=stellen, y=stellen, z=feld, coloraxis="coloraxis",
+                                 hovertemplate="<b>%{z:,.1f} °C</b><extra></extra>"), row=1, col=spalte)
+    _layout(fig, 480)
+    fig.update_layout(margin=dict(t=35), coloraxis=dict(
+        cmin=t_min, cmax=t_max, colorscale=[[0, BLAU], [0.5, "#F6F1EC"], [1, WAERME]],
+        colorbar=dict(thickness=10, outlinewidth=0, title=dict(text="°C"))))
+    fig.update_xaxes(title="Weg des warmen Fluids in %", range=[0, 100])
+    fig.update_yaxes(title="Weg des kalten Fluids in %", range=[0, 100], showgrid=False)
+    return fig
