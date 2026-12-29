@@ -443,3 +443,48 @@ def kurvenschar(kurven, gewaehlt, punkt, name_y, einheit_y, logarithmisch=False)
         stufen = [m * 10.0 ** e for e in range(-2, 5) for m in (1, 2, 5)]
         fig.update_yaxes(type="log", tickvals=stufen, ticktext=[_kurz(w) for w in stufen])
     return fig
+
+
+def _senkrechte(fig, x, text, seite):
+    fig.add_vline(x=x, line=dict(color=MITTELGRAU, width=1, dash="dot"))
+    fig.add_annotation(x=x, y=1, yref="paper", text=text, showarrow=False, yanchor="top",
+                       xanchor="left" if seite == "rechts" else "right", xshift=5 if seite == "rechts" else -5,
+                       font=dict(size=11, color=GRAU), bgcolor="#FFFFFF")
+
+
+def _heizkurve_layout(fig, norm_aussen, heizgrenze):
+    _senkrechte(fig, norm_aussen, f"Norm-Außentemperatur {_kurz(norm_aussen)} °C", "rechts")
+    _senkrechte(fig, heizgrenze, f"Heizgrenze {_kurz(heizgrenze)} °C", "links")
+    _layout(fig, 480)
+    fig.update_layout(hovermode="x unified", showlegend=True)
+    fig.update_xaxes(title="Außentemperatur in °C", hoverformat=",.1f", zeroline=False)
+    fig.update_yaxes(title="Temperatur in °C", zeroline=False)
+
+
+def bild_heizkurve(kurve, punkt, norm_aussen, heizgrenze):
+    """kurve, punkt: Tabellen aus core.heizkurve.heizkurve, punkt mit einer Zeile"""
+    fig = go.Figure()
+    for name, titel, farbe, strich, breite in (("Vorlauf", "Vorlauf", WAERME, "solid", 3),
+                                               ("Mittel", "Mittlere Heizkörpertemperatur", MITTELGRAU, "dash", 1.5),
+                                               ("Rücklauf", "Rücklauf", BLAU, "solid", 3)):
+        fig.add_trace(go.Scatter(x=kurve["Außentemperatur"], y=kurve[name], name=titel, mode="lines",
+                                 line=dict(color=farbe, width=breite, dash=strich),
+                                 hovertemplate="%{y:,.1f} °C"))
+    z = punkt.iloc[0]
+    if np.isfinite(z["Vorlauf"]):
+        fig.add_trace(go.Scatter(x=[z["Außentemperatur"]] * 2, y=[z["Vorlauf"], z["Rücklauf"]], name="Betriebspunkt",
+                                 mode="lines+markers", line=dict(color=SCHWARZ, width=1, dash="dot"), hoverinfo="skip",
+                                 marker=dict(color=SCHWARZ, size=13, line=dict(color="#FFFFFF", width=2))))
+    _heizkurve_layout(fig, norm_aussen, heizgrenze)
+    return fig
+
+
+def bild_heizflaechen(kurven, norm_aussen, heizgrenze):
+    """Vorlauf je Heizfläche. kurven: {Name: Tabelle aus core.heizkurve.heizkurve}"""
+    fig = go.Figure()
+    for (name, kurve), farbe in zip(kurven.items(), [BLAU, WAERME, ORANGE, SCHWARZ, MITTELGRAU]):
+        fig.add_trace(go.Scatter(x=kurve["Außentemperatur"], y=kurve["Vorlauf"], name=name, mode="lines",
+                                 line=dict(color=farbe, width=2), hovertemplate="%{y:,.1f} °C"))
+    _heizkurve_layout(fig, norm_aussen, heizgrenze)
+    fig.update_yaxes(title="Vorlauftemperatur in °C")
+    return fig
