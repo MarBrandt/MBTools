@@ -1,73 +1,15 @@
-"""Stoffwerte von Reinstoffen mit Zustandsdiagramm und Sättigungstabelle."""
+"""Stoffdaten: Reinstoffe und Kältemittel. Die übrigen Bereiche stehen in gemische.py und prozesse.py."""
 import math
 
 import streamlit as st
 
 from core import stoffdaten
-from core.stoffdaten import ATMOSPHAERE, STOFFE, StoffdatenError
-from ui import common, design
+from core.stoffdaten import STOFFE, StoffdatenError
+from ui import common, design, stoffeingabe
+from ui.design import geltend
+from views import gemische, prozesse
 
-PAARE = {
-    "p und T": ("p", "T"),
-    "p und x": ("p", "x"),
-    "T und x": ("T", "x"),
-    "p und h": ("p", "h"),
-    "p und s": ("p", "s"),
-}
-ABSOLUT, UEBERDRUCK = "bar (absolut)", "bar (Überdruck)"
-
-zustand = st.cache_data(max_entries=500, show_spinner=False)(stoffdaten.zustand)
-saettigungslinie = st.cache_data(show_spinner=False)(stoffdaten.saettigungslinie)
-isolinien = st.cache_data(show_spinner="Berechne Diagramm ...")(stoffdaten.isolinien)
 saettigungstabelle = st.cache_data(max_entries=50, show_spinner=False)(stoffdaten.saettigungstabelle)
-
-
-def geltend(wert, einheit="", ziffern=5):
-    """Zahl mit fester Anzahl geltender Ziffern, denn Dichten reichen von 0,08 bis über 1000 kg/m³"""
-    if not math.isfinite(wert):
-        return "–"
-    stellen = ziffern - 1 - math.floor(math.log10(abs(wert))) if wert else 2
-    return design.zahl(wert, einheit, max(0, min(stellen, 8)))
-
-
-def druckart_waehlen():
-    """Umschalter der Druckart. Beim Wechsel werden eingegebene Drücke umgerechnet, der Zustand bleibt gleich."""
-    art = design.umschalter(st.segmented_control, "Druckeingabe in", [ABSOLUT, UEBERDRUCK], "stoff_druckart")
-    if art != st.session_state.get("stoff_druckart_zuletzt", ABSOLUT):
-        differenz = ATMOSPHAERE if art == ABSOLUT else -ATMOSPHAERE
-        for key in list(st.session_state):
-            if key.startswith("eingabe_stoffwert_p_"):
-                st.session_state[key] = round(st.session_state[key] + differenz, 6)
-    st.session_state["stoff_druckart_zuletzt"] = art
-    return art
-
-
-def wert_eingeben(groesse, name, druckart, nassdampf):
-    """Eingabefeld einer Größe mit passender Vorgabe je Stoff; Druck wird absolut zurückgegeben"""
-    stoff = STOFFE[name]
-    key = f"stoffwert_{groesse}_{name}"
-    if groesse == "p":
-        abzug = ATMOSPHAERE if druckart == UEBERDRUCK else 0.0
-        wert = st.number_input(f"Druck p in {druckart}", step=1.0, format="%.4f",
-                               key=design.eingabe(key, round(stoff.p - abzug, 6)))
-        return round(wert + abzug, 6)
-    if groesse == "T":
-        if nassdampf and stoff.t > stoffdaten.grenzen(name)["t_krit"]:
-            # 20 °C wäre hier überkritisch, deshalb eigenes Feld mit der Siedetemperatur bei Umgebungsdruck
-            siedetemperatur = round(zustand(name, p=ATMOSPHAERE, x=1.0)["T"], 1)
-            return st.number_input("Temperatur T in °C", step=1.0, format="%.2f",
-                                   key=design.eingabe(key + "_nassdampf", siedetemperatur))
-        return st.number_input("Temperatur T in °C", step=1.0, format="%.2f", key=design.eingabe(key, stoff.t))
-    if groesse == "x":
-        return st.number_input("Dampfgehalt x (0 bis 1)", min_value=0.0, max_value=1.0, step=0.05, format="%.3f",
-                               key=design.eingabe(key, 1.0))
-    # Vorgabe für h und s ist der Zustand aus den Vorgaben für p und T
-    vorgabe = zustand(name, p=stoff.p, T=stoff.t)[groesse]
-    if groesse == "h":
-        return st.number_input("Enthalpie h in kJ/kg", step=10.0, format="%.1f",
-                               key=design.eingabe(key, round(vorgabe, 1)))
-    return st.number_input("Entropie s in kJ/(kg·K)", step=0.1, format="%.4f",
-                           key=design.eingabe(key, round(vorgabe, 4)))
 
 
 def ergebnis_zeigen(z):
@@ -105,50 +47,46 @@ def tabelle_zeigen(name):
         except StoffdatenError as error:
             st.warning(str(error))
             return
-        st.dataframe(tabelle.style.format(geltend), hide_index=True, width="stretch")
+        design.tabelle(tabelle)
         st.caption("′ siedende Flüssigkeit, ″ Sattdampf")
-        dateiname = STOFFE[name].coolprop
+        dateiname = STOFFE[name].coolprop.replace(".mix", "")
         common.download("Sättigungstabelle herunterladen", tabelle, f"Saettigung_{dateiname}.xlsx", key="dl_saettigung")
 
 
-def app():
-    design.seitenkopf("Stoffdaten", "Wähle einen Stoff und gib zwei Größen ein. Du erhältst sofort die Stoffwerte "
-                      "und den Zustandspunkt im Diagramm.", "wetter")
-
+def reinstoffe():
     with design.karte("stoffeingabe"):
         links, rechts = st.columns(2)
         with links:
             name = st.selectbox("Stoff", list(STOFFE), key=design.eingabe("stoff", list(STOFFE)[0]))
-            druckart = druckart_waehlen()
+            druckart = stoffeingabe.druckart_waehlen()
         with rechts:
-            paar = PAARE[design.umschalter(st.segmented_control, "Bekannte Größen", list(PAARE), "stoff_paar")]
-            eingabe = {}
-            for spalte, groesse in zip(st.columns(2), paar):
-                with spalte:
-                    eingabe[groesse] = wert_eingeben(groesse, name, druckart, "x" in paar)
+            eingabe = stoffeingabe.zustand_eingeben(name, druckart)
 
-    punkt = None
+    punkte = []
     try:
-        punkt = zustand(name, **eingabe)
+        z = stoffeingabe.zustand(name, **eingabe)
+        punkte = [("", z)]
+        ergebnis_zeigen(z)
     except StoffdatenError as error:
         st.warning(f"{error}\n\n{stoffdaten.bereich_text(name)}")
-    if punkt:
-        ergebnis_zeigen(punkt)
 
-    linie, linien = saettigungslinie(name), isolinien(name)
-    design.diagrammkarte(f"Zustandsdiagramm {name}", {
-        "T-s": lambda: design.zustandsdiagramm(linie, linien, punkt, "s", "T"),
-        "h-s": lambda: design.zustandsdiagramm(linie, linien, punkt, "s", "h"),
-        "log p-h": lambda: design.zustandsdiagramm(linie, linien, punkt, "h", "p")}, "stoffdaten")
-
-    st.caption("Ein Klick in der Legende blendet eine Linienart aus oder ein. Mit der Maus einen Bereich aufziehen "
-               "vergrößert ihn, ein Doppelklick setzt den Ausschnitt zurück.")
-
+    stoffeingabe.diagramm(name, f"Zustandsdiagramm {name}", punkte, "stoffdaten")
     tabelle_zeigen(name)
+    stoffeingabe.hinweise(name)
 
-    st.caption(f"Nullpunkt für {name}: {STOFFE[name].nullpunkt}. Enthalpie, Entropie und innere Energie hängen vom "
-               "Nullpunkt ab. Vergleiche zwischen verschiedenen Quellen deshalb nur Differenzen.")
-    st.caption("Überdruck ist auf 1,01325 bar bezogen. Ergebnisse, Diagramm und Tabelle verwenden immer den absoluten "
-               "Druck. „–“ bedeutet: für diesen Zustand nicht definiert oder in CoolProp nicht verfügbar.")
-    st.caption("Berechnet mit [CoolProp](http://www.coolprop.org/), Diagrammlinien mit "
-               "[fluprodia](https://github.com/fwitte/fluprodia)")
+
+BEREICHE = {
+    "Reinstoffe und Kältemittel": reinstoffe,
+    "Feuchte Luft": gemische.feuchte_luft,
+    "Wasser-Glykol": gemische.glykol,
+    "Gasgemische": gemische.gasgemisch,
+    "Prozesse": prozesse.bereich,
+}
+
+
+def app():
+    design.seitenkopf("Stoffdaten und Kreisprozesse", "Stoffwerte, Zustandsdiagramme und einfache Prozesse. Wähle einen Bereich und gib "
+                      "die bekannten Größen ein, das Ergebnis erscheint sofort.", "wetter")
+    bereich = design.umschalter(st.segmented_control, "Bereich", list(BEREICHE), "stoff_bereich",
+                                label_visibility="collapsed")
+    BEREICHE[bereich]()

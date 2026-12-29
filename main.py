@@ -25,8 +25,8 @@ for key in list(st.session_state):
 page = st.navigation([
     st.Page(rechner.app, title="Erneuerbare Energien", icon=":material/solar_power:", url_path="rechner", default=True),
     st.Page(lastprofile.app, title="BDEW-Lastprofile", icon=":material/electric_bolt:", url_path="lastprofile"),
+    st.Page(stoffdaten.app, title="Stoffdaten und Kreisprozesse", icon=":material/water_drop:", url_path="stoffdaten"),
     st.Page(leistungskurven.app, title="Leistungskurven", icon=":material/wind_power:", url_path="leistungskurven"),
-    st.Page(stoffdaten.app, title="Stoffdaten", icon=":material/water_drop:", url_path="stoffdaten"),
     st.Page(koordinator.app, title="Koordinator", icon=":material/location_on:", url_path="koordinator"),
 ])
 

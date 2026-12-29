@@ -1,4 +1,6 @@
 """Aussehen der App: Farben, Seitenkopf, Karten, Kennzahlen und Diagramme."""
+import math
+
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
@@ -114,6 +116,25 @@ def zahl(wert, einheit="", stellen=2):
     return f"{text} {einheit}".strip().replace("-", "−")
 
 
+def geltend(wert, einheit="", ziffern=5):
+    """Zahl mit fester Anzahl geltender Ziffern, denn Dichten reichen von 0,08 bis über 1000 kg/m³"""
+    if not math.isfinite(wert):
+        return "–"
+    stellen = ziffern - 1 - math.floor(math.log10(abs(wert))) if wert else 2
+    return zahl(wert, einheit, max(0, min(stellen, 8)))
+
+
+def tabelle(df, ziffern=5):
+    """Tabelle mit deutschen Zahlen; fehlende Werte erscheinen als „–“"""
+    df = df.copy()
+    formate = {}
+    for spalte in df.select_dtypes("number"):
+        formate[spalte] = zahl if spalte.startswith("Temperatur") else lambda wert: geltend(wert, "", ziffern)
+        if df[spalte].isna().any():     # Streamlit zeigt leere Zahlen sonst als „None“
+            df[spalte] = df[spalte].map(formate.pop(spalte))
+    st.dataframe(df.style.format(formate), hide_index=True, width="stretch")
+
+
 def kennzahlen(*werte):
     """Je Kennzahl eine Karte: (Bezeichnung, Wert, Einheit); Texte werden unverändert gezeigt"""
     for spalte, (name, wert, einheit) in zip(st.columns(len(werte)), werte):
@@ -178,8 +199,10 @@ def diagrammkarte(titel, ansichten, key):
     with karte(f"diagramm_{key}"):
         links, rechts = st.columns([1, 1], vertical_alignment="center")
         links.markdown(f"**{titel}**")
-        with rechts.container(horizontal=True, horizontal_alignment="right"):
-            wahl = umschalter(st.segmented_control, "Ansicht", namen, f"ansicht_{key}", label_visibility="collapsed")
+        wahl = namen[0]
+        if len(namen) > 1:
+            with rechts.container(horizontal=True, horizontal_alignment="right"):
+                wahl = umschalter(st.segmented_control, "Ansicht", namen, f"ansicht_{key}", label_visibility="collapsed")
         st.plotly_chart(ansichten[wahl](), width="stretch", theme=None, config=CONFIG, key=f"plot_{key}_{wahl}")
 
 
@@ -242,22 +265,21 @@ def _kurz(wert):
     return f"{wert:.10g}".replace(".", ",").replace("-", "−")
 
 
-def _ausschnitt(linie, punkt, x, y):
-    """Sichtbarer Bereich: Nassdampfgebiet und Zustandspunkt mit Rand; beim Druck als Zehnerlogarithmus"""
+def _ausschnitt(linie, punkte, x, y):
+    """Sichtbarer Bereich: Nassdampfgebiet und Zustandspunkte mit Rand; beim Druck als Zehnerlogarithmus"""
     bereiche = []
     # zusätzlicher Platz oben bzw. rechts für überhitzten Dampf, als Anteil des Nassdampfgebiets
     for groesse, platz in ((x, 0.2), (y, 0.35)):
         werte = np.concatenate([linie[groesse + "1"], linie[groesse + "2"]])
-        zustand = punkt[groesse] if punkt else None
+        zustaende = np.array([z[groesse] for _, z in punkte])
         if groesse == "p":
-            werte = np.log10(werte)
-            zustand = np.log10(zustand) if punkt else None
+            werte, zustaende = np.log10(werte), np.log10(zustaende)
             platz = 0.15
-        unten, oben = werte.min(), werte.max()
+        unten, oben = np.nanmin(werte), np.nanmax(werte)
         unten, oben = unten - 0.03 * (oben - unten), oben + platz * (oben - unten)
-        if punkt:
-            rand = 0.08 * (max(oben, zustand) - min(unten, zustand))
-            unten, oben = min(unten, zustand - rand), max(oben, zustand + rand)
+        if len(zustaende):
+            rand = 0.08 * (max(oben, zustaende.max()) - min(unten, zustaende.min()))
+            unten, oben = min(unten, zustaende.min() - rand), max(oben, zustaende.max() + rand)
         bereiche.append((float(unten), float(oben)))
     return bereiche
 
@@ -285,14 +307,15 @@ def _beschriften(fig, linien, bereich_x, bereich_y, frei):
                 break
 
 
-def zustandsdiagramm(linie, isolinien, punkt, x, y):
-    """Zustandsdiagramm mit Isolinien und Zustandspunkt, Druck logarithmisch.
+def zustandsdiagramm(linie, isolinien, punkte, x, y, verlauf=()):
+    """Zustandsdiagramm mit Isolinien und Zustandspunkten, Druck logarithmisch.
 
-    linie: Siede- und Taulinie mit Spalten wie T1, T2; isolinien: siehe core.stoffdaten; punkt: dict oder None
+    linie: Siede- und Taulinie mit Spalten wie T1, T2; isolinien: siehe core.stoffdaten;
+    punkte: [(Beschriftung, Zustand), ...]; verlauf: DataFrames mit T, p, h, s, die die Punkte verbinden
     """
     (name_x, einheit_x, format_x), (name_y, einheit_y, format_y) = ZUSTANDSGROESSEN[x], ZUSTANDSGROESSEN[y]
     hover = f"{name_x}: %{{x:{format_x}}} {einheit_x}<br>{name_y}: %{{y:{format_y}}} {einheit_y}"
-    bereich_x, bereich_y = _ausschnitt(linie, punkt, x, y)
+    bereich_x, bereich_y = _ausschnitt(linie, punkte, x, y)
 
     def achse_y(werte):
         return np.log10(werte) if y == "p" else np.asarray(werte)
@@ -314,13 +337,18 @@ def zustandsdiagramm(linie, isolinien, punkt, x, y):
     for nr, name, farbe in ((1, "Siedelinie", BLAU), (2, "Taulinie", WAERME)):
         fig.add_trace(go.Scatter(x=linie[f"{x}{nr}"], y=linie[f"{y}{nr}"], name=name, mode="lines",
                                  line=dict(color=farbe, width=3), hovertemplate=f"<b>{name}</b><br>{hover}<extra></extra>"))
+    for nr, df in enumerate(verlauf):
+        fig.add_trace(go.Scatter(x=df[x], y=df[y], name="Prozess", legendgroup="prozess", showlegend=nr == 0,
+                                 mode="lines", line=dict(color=SCHWARZ, width=3), hoverinfo="skip"))
     frei = []
-    if punkt:
-        fig.add_trace(go.Scatter(x=[punkt[x]], y=[punkt[y]], name="Zustand", mode="markers",
-                                 marker=dict(color=SCHWARZ, size=14, line=dict(color="#FFFFFF", width=2)),
-                                 hovertemplate=f"<b>Zustand</b><br>{hover}<extra></extra>"))
-        frei.append(((punkt[x] - bereich_x[0]) / (bereich_x[1] - bereich_x[0]),
-                     (float(achse_y(punkt[y])) - bereich_y[0]) / (bereich_y[1] - bereich_y[0]), 0.03))
+    for nr, (name, z) in enumerate(punkte):
+        fig.add_trace(go.Scatter(
+            x=[z[x]], y=[z[y]], name="Zustand", legendgroup="zustand", showlegend=nr == 0, mode="markers+text",
+            text=[name], textfont=dict(color="#FFFFFF", size=12),
+            marker=dict(color=SCHWARZ, size=22 if name else 14, line=dict(color="#FFFFFF", width=2)),
+            hovertemplate=f"<b>Zustand {name}</b><br>{hover}<extra></extra>"))
+        frei.append(((z[x] - bereich_x[0]) / (bereich_x[1] - bereich_x[0]),
+                     (float(achse_y(z[y])) - bereich_y[0]) / (bereich_y[1] - bereich_y[0]), 0.03))
     # wichtige Linien zuerst beschriften
     _beschriften(fig, texte[::-1], bereich_x, bereich_y, frei)
 
@@ -331,4 +359,87 @@ def zustandsdiagramm(linie, isolinien, punkt, x, y):
                      linecolor=MITTELGRAU, mirror=True)
     if y == "p":
         fig.update_yaxes(type="log", dtick=1, exponentformat="none", title="Druck p in bar (absolut)")
+    return fig
+
+
+def hx_diagramm(linien, punkt, t_min, t_max, x_max):
+    """h-x-Diagramm nach Mollier: Feuchte waagerecht, Temperatur (bei x = 0) senkrecht, Enthalpielinien schräg.
+
+    linien: siehe core.gemische.hx_linien; punkt: dict mit T, x, y sowie Listen "tau" und "feuchtkugel" (x, y, T)
+    """
+    achse = np.array(linien["achse"])
+    bereich_y = [float(np.interp(t, achse[:, 0], achse[:, 1], left=1.006 * t, right=1.006 * t))
+                 for t in (t_min, t_max)]
+    bereich_x = [0, x_max]
+
+    def belegt(x, y):
+        return x / x_max, (y - bereich_y[0]) / (bereich_y[1] - bereich_y[0]), 0.03
+
+    fig = go.Figure()
+    texte = []
+    for groesse, name, einheit, farbe, strich, start in (
+            ("h", "Enthalpie", "kJ/kg", MITTELGRAU, "dash", 0.3), ("T", "Temperatur", "°C", ORANGE, "solid", 0.5),
+            ("phi", "Relative Feuchte", "%", BLAU, "solid", 0.85)):
+        for nr, (wert, df) in enumerate(linien[groesse]):
+            text = f"{_kurz(wert)} {einheit}"
+            gesaettigt = groesse == "phi" and wert == 100
+            fig.add_trace(go.Scatter(
+                x=df["x"], y=df["y"], name=name, legendgroup=groesse, showlegend=nr == 0, mode="lines",
+                line=dict(color=farbe, width=3 if gesaettigt else 1, dash=strich),
+                customdata=df[["T", "h"]], hovertemplate=f"<b>{name} {text}</b><br>x: %{{x:,.2f}} g/kg" + (
+                    "" if groesse == "h" else "<br>T: %{customdata[0]:,.1f} °C")
+                + "<br>h: %{customdata[1]:,.1f} kJ/kg<extra></extra>"))
+            texte.append((df["x"].to_numpy(), df["y"].to_numpy(), text, GRAU if farbe == MITTELGRAU else farbe, start))
+    frei = []
+    if punkt:
+        for name, schluessel in (("Taupunkt", "tau"), ("Feuchtkugel", "feuchtkugel")):
+            if punkt[schluessel] is None:
+                continue
+            x, y, t = punkt[schluessel]
+            frei.append(belegt(x, y))
+            fig.add_trace(go.Scatter(x=[punkt["x"], x], y=[punkt["y"], y], mode="lines", showlegend=False,
+                                     hoverinfo="skip", line=dict(color=SCHWARZ, width=1.5, dash="dot")))
+            fig.add_trace(go.Scatter(x=[x], y=[y], name=name, mode="markers",
+                                     marker=dict(color="#FFFFFF", size=11, line=dict(color=SCHWARZ, width=2),
+                                                 symbol="circle" if schluessel == "tau" else "diamond"),
+                                     hovertemplate=f"<b>{name}: {zahl(t, '°C', 1)}</b><extra></extra>"))
+        fig.add_trace(go.Scatter(x=[punkt["x"]], y=[punkt["y"]], name="Zustand", mode="markers",
+                                 marker=dict(color=SCHWARZ, size=14, line=dict(color="#FFFFFF", width=2)),
+                                 hovertemplate=f"<b>Zustand</b><br>x: {zahl(punkt['x'], 'g/kg')}<br>"
+                                               f"T: {zahl(punkt['T'], '°C', 1)}<extra></extra>"))
+        frei.append(belegt(punkt["x"], punkt["y"]))
+    _beschriften(fig, texte[::-1], bereich_x, bereich_y, frei)
+    _layout(fig, 640)
+    fig.update_layout(showlegend=True, hovermode="closest")
+    fig.update_xaxes(title="Absolute Feuchte x in g Wasser je kg trockene Luft", range=bereich_x, zeroline=False,
+                     mirror=True)
+    fig.update_yaxes(title="Temperatur T in °C (bei x = 0)", range=bereich_y, zeroline=False, showgrid=False,
+                     tickvals=achse[:, 1], ticktext=[_kurz(t) for t in achse[:, 0]], linecolor=MITTELGRAU, mirror=True)
+    return fig
+
+
+def kurvenschar(kurven, gewaehlt, punkt, name_y, einheit_y, logarithmisch=False):
+    """Stoffwert über der Temperatur. kurven: {Name: (T, Werte)}, gewaehlt: hervorgehobener Name, punkt: (T, Wert)"""
+    fig = go.Figure()
+    for name, (t, werte) in kurven.items():
+        aktiv = name == gewaehlt
+        fig.add_trace(go.Scatter(x=t, y=werte, name=name, mode="lines",
+                                 line=dict(color=BLAU if aktiv else MITTELGRAU, width=3 if aktiv else 1.5),
+                                 showlegend=aktiv,
+                                 hovertemplate=f"<b>{name}</b><br>%{{x:,.0f}} °C: %{{y:,.4~g}} {einheit_y}<extra></extra>"))
+        if not aktiv:
+            fig.add_annotation(x=t[0], y=np.log10(werte[0]) if logarithmisch else werte[0], text=name,
+                               showarrow=False, xanchor="right", xshift=-4, font=dict(size=11, color=GRAU))
+    if punkt:
+        fig.add_trace(go.Scatter(x=[punkt[0]], y=[punkt[1]], name="Zustand", mode="markers",
+                                 marker=dict(color=SCHWARZ, size=14, line=dict(color="#FFFFFF", width=2)),
+                                 hovertemplate=f"<b>Zustand</b><br>%{{x:,.1f}} °C: %{{y:,.4~g}} {einheit_y}<extra></extra>"))
+    _layout(fig, 440)
+    fig.update_layout(showlegend=True)
+    fig.update_xaxes(title="Temperatur in °C", range=[min(t[0] for t, _ in kurven.values()) - 8, 102],
+                     zeroline=False)
+    fig.update_yaxes(title=f"{name_y} in {einheit_y}", zeroline=False)
+    if logarithmisch:
+        stufen = [m * 10.0 ** e for e in range(-2, 5) for m in (1, 2, 5)]
+        fig.update_yaxes(type="log", tickvals=stufen, ticktext=[_kurz(w) for w in stufen])
     return fig
