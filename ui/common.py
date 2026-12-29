@@ -11,7 +11,7 @@ from streamlit_folium import st_folium
 
 from core import export
 from core.open_meteo import WeatherError, fetch_weather
-from ui.design import eingabe, zahl
+from ui.design import WAERME, eingabe, zahl
 
 countries = pd.read_json("data/countries")
 
@@ -73,7 +73,9 @@ def ort_oder_hinweis():
 def show_map(ort, hoehe=340):
     m = folium.Map([ort.lat, ort.lon], zoom_start=10)
     m.add_child(LatLngPopup())
-    folium.Marker(location=[ort.lat, ort.lon], popup=ort.stadt).add_to(m)
+    # gezeichneter Punkt statt folium.Marker: dessen Bild lädt beim ersten Aufruf oft nicht, dann steht dort „Marker“
+    folium.CircleMarker(location=[ort.lat, ort.lon], popup=ort.stadt, radius=9, color="#FFFFFF", weight=3,
+                        fill=True, fill_color=WAERME, fill_opacity=1).add_to(m)
     st_folium(m, height=hoehe, use_container_width=True, returned_objects=[], key="karte_ort")
 
 
