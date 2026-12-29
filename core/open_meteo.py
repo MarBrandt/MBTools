@@ -1,4 +1,4 @@
-"""Abruf stündlicher Wetterdaten von der Open-Meteo Historical Weather API (siehe SPEC.md)."""
+"""Abruf stündlicher Wetterdaten von der Open-Meteo Historical Weather API."""
 import pandas as pd
 import requests
 
