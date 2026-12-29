@@ -40,7 +40,7 @@ STOFFE = {
     "Propan (R290)": Stoff("Propane", ATMOSPHAERE, 20.0, KAELTETECHNIK),
     "Isobutan (R600a)": Stoff("IsoButane", ATMOSPHAERE, 20.0, KAELTETECHNIK),
 }
-for _name in ("R32", "R134a", "R1234yf", "R1234ze(E)"):
+for _name in ("R32", "R134a", "R1234yf", "R1234ze(E)", "R1233zd(E)", "R245fa"):
     STOFFE[_name] = Stoff(_name, ATMOSPHAERE, 20.0, KAELTETECHNIK)
 for _name in ("R404A", "R407C", "R410A", "R507A"):
     STOFFE[_name] = Stoff(_name, ATMOSPHAERE, 20.0, KAELTETECHNIK, PSEUDO)
@@ -48,6 +48,11 @@ for _name in ("R448A", "R452B", "R454B", "R454C", "R513A"):
     STOFFE[_name] = Stoff(_name + ".mix", ATMOSPHAERE, 20.0, KAELTETECHNIK, GEMISCH)
 
 KAELTEMITTEL = [_name for _name, _stoff in STOFFE.items() if _stoff.nullpunkt == KAELTETECHNIK]
+
+# weitere Arbeitsmittel für den Organic Rankine Cycle
+STOFFE["Cyclopentan"] = Stoff("Cyclopentane", ATMOSPHAERE, 20.0, KAELTETECHNIK)
+STOFFE["Toluol"] = Stoff("Toluene", ATMOSPHAERE, 20.0, KAELTETECHNIK)
+STOFFE["Siloxan MM"] = Stoff("MM", ATMOSPHAERE, 20.0, KAELTETECHNIK)
 
 # Eingabegröße: (Kürzel in CoolProp, Umrechnung in SI)
 _EINGABE = {
@@ -322,9 +327,13 @@ def isolinien(name):
         daten = getattr(d, d.properties[k])["isoline_data"]
         linien[k] = []
         for i, wert in enumerate(reihe):
-            punkte = daten[i]
-            df = pd.DataFrame({"T": punkte["T"] - NULLPUNKT_C, "p": punkte["p"] / 1e5,
-                               "h": (punkte["h"] + dh) / 1e3, "s": (punkte["s"] + ds) / 1e3})
+            if k == "p" and wert * 1e5 > d.p_crit:
+                # überkritisch findet fluprodia über das Volumen teils falsche Zustände, über T ist es eindeutig
+                df = _punkte(name, "T", np.linspace(d.T_min, d.T_max, 200), "P", np.full(200, wert * 1e5))
+            else:
+                punkte = daten[i]
+                df = pd.DataFrame({"T": punkte["T"] - NULLPUNKT_C, "p": punkte["p"] / 1e5,
+                                   "h": (punkte["h"] + dh) / 1e3, "s": (punkte["s"] + ds) / 1e3})
             df = _bereinigen(df, grenzwerte, t_max)
             if df["T"].count() > 1:
                 linien[k].append((float(wert), df))

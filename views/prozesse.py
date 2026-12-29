@@ -1,13 +1,25 @@
-"""Bereich „Prozesse“ der Seite „Stoffdaten und Kreisprozesse“: Drossel, Verdichter, Turbine und Wärmepumpe."""
+"""Bereich „Prozesse“ der Seite „Stoffdaten und Kreisprozesse“: Wärmepumpe, Dampfkraft, Drossel, Verdichter und Turbine."""
 import pandas as pd
 import streamlit as st
 
 from core import prozesse, stoffdaten
-from core.stoffdaten import KAELTEMITTEL, STOFFE, StoffdatenError
+from core.stoffdaten import ATMOSPHAERE, KAELTEMITTEL, STOFFE, StoffdatenError
 from ui import common, design, stoffeingabe
 from ui.design import geltend
 
+dampfkraft_rechnen = st.cache_data(max_entries=100, show_spinner="Berechne Kreis ...")(prozesse.dampfkraft)
 waermepumpe_rechnen = st.cache_data(max_entries=100, show_spinner="Berechne Kreis ...")(prozesse.waermepumpe)
+
+# Arbeitsmittel des Dampfkraftprozesses: (Verdampfungstemperatur in °C, Überhitzung in K) als Vorgabe
+ARBEITSMITTEL = {
+    "Wasser / Dampf": (250.0, 150.0),
+    "R245fa": (120.0, 5.0),
+    "R1233zd(E)": (130.0, 5.0),
+    "Isobutan (R600a)": (110.0, 5.0),
+    "Cyclopentan": (180.0, 5.0),
+    "Toluol": (250.0, 5.0),
+    "Siloxan MM": (200.0, 5.0),
+}
 
 SPALTEN = {"T": "Temperatur in °C", "p": "Druck in bar (absolut)", "h": "Enthalpie in kJ/kg",
            "s": "Entropie in kJ/(kg·K)", "v": "Volumen in m³/kg", "x": "Dampfgehalt", "phase": "Phase"}
@@ -128,8 +140,93 @@ def _waermepumpe():
     stoffeingabe.hinweise(name)
 
 
+def _dampfkraft():
+    with design.karte("prozess"):
+        spalten = st.columns(4)
+        name = spalten[0].selectbox("Arbeitsmittel", list(ARBEITSMITTEL),
+                                    key=design.eingabe("stoff_dampfkraft", "Wasser / Dampf"),
+                                    help="Mit Wasser ist es der Clausius-Rankine-Prozess, mit einem organischen Stoff "
+                                         "der Organic Rankine Cycle (ORC).")
+        with spalten[1]:
+            vorgabe = design.umschalter(st.segmented_control, "Verdampfung über", ["Temperatur", "Druck"],
+                                        "dampfkraft_vorgabe")
+        t_vorgabe, ueberhitzung_vorgabe = ARBEITSMITTEL[name]
+        if vorgabe == "Temperatur":
+            verdampfung = spalten[2].number_input("Verdampfungstemperatur in °C", step=5.0, format="%.1f",
+                                                  key=design.eingabe(f"dampfkraft_T_{name}", t_vorgabe))
+        else:
+            p_vorgabe = round(stoffeingabe.zustand(name, T=t_vorgabe, x=1.0)["p"], 1)
+            verdampfung = spalten[2].number_input("Verdampfungsdruck in bar (absolut)", step=1.0, format="%.2f",
+                                                  key=design.eingabe(f"dampfkraft_p_{name}", p_vorgabe))
+        ueberhitzung = spalten[3].number_input("Überhitzung in K", min_value=0.0, max_value=500.0, step=5.0,
+                                               format="%.1f",
+                                               key=design.eingabe(f"dampfkraft_dT_{name}", ueberhitzung_vorgabe))
+        spalten = st.columns(4)
+        tk = spalten[0].number_input("Kondensationstemperatur in °C", step=5.0, format="%.1f",
+                                     key=design.eingabe("dampfkraft_tk", 40.0))
+        waerme = spalten[1].number_input("Zugeführte Wärme in kW", min_value=0.1, step=100.0, format="%.1f",
+                                         key=design.eingabe("dampfkraft_waerme", 1000.0))
+        wirkungsgrade = []
+        for spalte, titel, key, wert in ((spalten[2], "Isentroper Wirkungsgrad Turbine in %", "turbine", 80.0),
+                                         (spalten[3], "Isentroper Wirkungsgrad Pumpe in %", "pumpe", 70.0)):
+            wirkungsgrade.append(spalte.number_input(titel, min_value=10.0, max_value=100.0, step=1.0, format="%.1f",
+                                                     key=design.eingabe(f"dampfkraft_{key}", wert)) / 100)
+        spalten = st.columns(4, vertical_alignment="bottom")
+        generator = spalten[0].number_input("Generatorwirkungsgrad in %", min_value=10.0, max_value=100.0, step=1.0,
+                                            format="%.1f", key=design.eingabe("dampfkraft_generator", 95.0)) / 100
+        intern = spalten[1].toggle("Interner Wärmeübertrager", key=design.eingabe("dampfkraft_intern", False),
+                                   help="Wärmt die Flüssigkeit nach der Pumpe mit dem heißen Abdampf vor. Lohnt sich "
+                                        "vor allem beim ORC.")
+        graedigkeit = None
+        if intern:
+            graedigkeit = spalten[2].number_input("Grädigkeit in K", min_value=1.0, max_value=50.0, step=1.0,
+                                                  format="%.1f", key=design.eingabe("dampfkraft_graedigkeit", 10.0))
+    try:
+        if vorgabe == "Temperatur":
+            if verdampfung >= stoffdaten.grenzen(name)["t_krit"]:
+                raise StoffdatenError("Die Verdampfungstemperatur liegt über der kritischen Temperatur. Überkritische "
+                                      "Kreise rechnet die Seite nicht.")
+            verdampfung = stoffeingabe.zustand(name, T=verdampfung, x=1.0)["p"]
+        e = dampfkraft_rechnen(name, verdampfung, ueberhitzung, tk, *wirkungsgrade, generator, waerme, graedigkeit)
+    except StoffdatenError as error:
+        st.warning(f"{error}\n\n{stoffdaten.bereich_text(name)}")
+        return
+    punkte = dict(e["punkte"])
+    aus = punkte["4"]
+    design.kennzahlen(("Elektrische Leistung netto", geltend(e["p_netto"], "kW", 4), ""),
+                      ("Elektrischer Wirkungsgrad", design.zahl(e["wirkungsgrad"] * 100, "%", 1), ""),
+                      ("Wärme am Kondensator", geltend(e["q_kondensator"], "kW", 4), ""),
+                      ("Dampfgehalt nach der Turbine",
+                       design.zahl(aus["x"], "", 3) if aus["x"] == aus["x"] else "überhitzt", ""))
+    design.kennzahlen(("Verdampfungsdruck", geltend(punkte["3"]["p"], "bar", 4), ""),
+                      ("Kondensationsdruck", geltend(aus["p"], "bar", 4), ""),
+                      ("Leistung der Pumpe", geltend(e["p_pumpe"], "kW", 3), ""),
+                      ("Massenstrom", geltend(e["massenstrom"], "kg/h", 4), ""))
+    if aus["x"] < 0.88:
+        st.warning("Der Dampf ist nach der Turbine sehr nass. Üblich ist ein Dampfgehalt von mindestens etwa 0,88. "
+                   "Mehr Überhitzung oder eine höhere Kondensationstemperatur hilft.")
+    if intern and not e["q_intern"]:
+        st.info("Der Abdampf ist nicht heiß genug, der interne Wärmeübertrager bringt hier nichts.")
+    elif intern:
+        st.caption(f"Der interne Wärmeübertrager überträgt {geltend(e['q_intern'], 'kW', 3)}.")
+    if aus["p"] < ATMOSPHAERE:
+        st.caption("Der Kondensator arbeitet im Vakuum.")
+    stoffeingabe.diagramm(name, f"Kreisprozess mit {name}", e["punkte"], "prozess_dampfkraft", e["verlauf"])
+    bezeichnung = {"1": "1 Pumpe Eintritt", "2": "2 Pumpe Austritt", "2r": "2r nach interner Vorwärmung",
+                   "3": "3 Turbine Eintritt", "4": "4 Turbine Austritt", "4r": "4r Kondensator Eintritt"}
+    _zustaende_zeigen([bezeichnung[k] for k in punkte], punkte.values(), "Dampfkraftprozess.xlsx")
+    st.caption("Einfacher Kreis ohne Druckverluste, Zwischenüberhitzung und Anzapfung. Die Nettoleistung ist die "
+               "Generatorleistung abzüglich der Pumpe. Verluste von Kessel, Pumpenmotor und Rückkühlung fehlen, eine "
+               "reale Anlage liegt deshalb darunter.")
+    if name != "Wasser / Dampf":
+        st.caption("Organische Arbeitsmittel zersetzen sich bei zu hoher Temperatur. Die zulässige Temperatur steht im "
+                   "Datenblatt, die Seite prüft sie nicht.")
+    stoffeingabe.hinweise(name)
+
+
 ARTEN = {
     "Wärmepumpe": _waermepumpe,
+    "Dampfkraft (Rankine, ORC)": _dampfkraft,
     "Drossel": lambda: _einzelprozess("Drossel", "Wasser / Dampf", 0.1),
     "Verdichter": lambda: _einzelprozess("Verdichter", "Luft (trocken)", 8),
     "Turbine": lambda: _einzelprozess("Turbine", "Wasser / Dampf", 0.1),
