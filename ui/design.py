@@ -52,6 +52,12 @@ h2, h3 {text-transform: uppercase;}
 [data-testid="stLogo"], [data-testid="stSidebarLogo"] {height: 3.4rem; max-width: none; margin-top: .75rem;}
 [data-testid="stSidebarHeader"] {height: auto; padding-top: 1.5rem;}
 [data-testid="stSidebarLogo"] {margin-top: 0;}
+.st-key-logolink {position: absolute; top: 1.75rem; left: .6rem; width: 9.6rem; height: 3.4rem; z-index: 10;}
+.st-key-logolink * {width: 100%; height: 100%;}
+.st-key-logolink a {opacity: 0;}
+.st-key-haftungshinweis [data-testid="stAlert"] * {color: #000;}
+[class*="st-key-karte_seite_"] {min-height: 12.5rem;}
+.st-key-logolink:focus-within {outline: 2px solid #000; border-radius: 4px;}
 
 /* Gelb nur für die aktive Seite und die Hauptaktion, immer mit schwarzer Schrift */
 [data-testid="stSidebarNavLink"] {border-radius: 4px; padding-top: .45rem; padding-bottom: .45rem;}
@@ -226,6 +232,61 @@ def lastgaenge(reihen, key):
     fig.update_layout(showlegend=False)
     with karte(f"diagramm_{key}"):
         st.plotly_chart(fig, width="stretch", theme=None, config=CONFIG, key=f"plot_{key}")
+
+
+def _linienfarbe(farbe):
+    return STROM_LINIE if farbe == STROM else farbe
+
+
+def bild_tagesgang(tage, titel):
+    """Stufenlinien über 24 Stunden. tage: {Name: 24 Werte}"""
+    fig = go.Figure()
+    for (name, werte), farbe, strich in zip(tage.items(), [SCHWARZ, ORANGE, BLAU], ["solid", "dash", "dot"]):
+        fig.add_trace(go.Scatter(x=list(range(25)), y=list(werte) + [werte[-1]], name=name, mode="lines",
+                                 line=dict(color=farbe, width=2, shape="hv", dash=strich), hovertemplate="%{y:,.0f}"))
+    _layout(fig, 230)
+    fig.update_layout(hovermode="x unified")
+    fig.update_xaxes(title="Uhrzeit (Ortszeit)", tickvals=[0, 6, 12, 18, 24], range=[0, 24])
+    fig.update_yaxes(title=titel, range=[0, 105])
+    return fig
+
+
+def bild_woche(df, farben):
+    """Eine Woche in Ortszeit, je Spalte eine Linie"""
+    fig = go.Figure()
+    for name in df:
+        fig.add_trace(go.Scatter(x=df.index, y=df[name], name=name, mode="lines",
+                                 line=dict(color=_linienfarbe(farben[name]), width=2, shape="hv"),
+                                 hovertemplate="%{y:,.2f} kW"))
+    _layout(fig, 380)
+    tage = pd.date_range(df.index[0].normalize(), periods=7)
+    fig.update_layout(hovermode="x unified", showlegend=True)
+    fig.update_xaxes(tickvals=tage, hoverformat="%d.%m.%Y %H:%M", ticktext=[
+        f"{name} {tag:%d.%m.}" for name, tag in zip(["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"], tage)])
+    fig.update_yaxes(title="Leistung in kW", rangemode="tozero")
+    return fig
+
+
+def bild_monate(df, farben):
+    """Monatssummen in MWh, Index = Monat 1 bis 12, je Spalte eine Säule"""
+    fig = go.Figure([go.Bar(x=[MONATE[m - 1] for m in df.index], y=df[name], name=name, marker_color=farben[name],
+                            hovertemplate="%{y:,.2f} MWh") for name in df])
+    _layout(fig, 380)
+    fig.update_layout(hovermode="x unified", showlegend=True, bargap=0.25)
+    fig.update_yaxes(title="Energie in MWh")
+    return fig
+
+
+def bild_dauerlinie(df, farben):
+    """Geordnete Jahresdauerlinie je Spalte"""
+    fig = go.Figure([go.Scatter(x=list(range(1, len(df) + 1)), y=np.sort(df[name].to_numpy())[::-1], name=name,
+                                mode="lines", line=dict(color=_linienfarbe(farben[name]), width=2),
+                                hovertemplate="%{y:,.2f} kW") for name in df])
+    _layout(fig, 380)
+    fig.update_layout(hovermode="x unified", showlegend=True)
+    fig.update_xaxes(title="Stunden im Jahr", hoverformat=",.0f")
+    fig.update_yaxes(title="Leistung in kW", rangemode="tozero")
+    return fig
 
 
 def leistungskurven(kurven):

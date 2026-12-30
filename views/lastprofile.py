@@ -1,4 +1,4 @@
-"""Stündliche Lastgänge für Strom und Wärme aus den BDEW-Standardlastprofilen."""
+"""Lastprofile: BDEW-Standardlastprofile. Der Bereich für einzelne Gebäude steht in einzelgebaeude.py."""
 import datetime
 
 import pandas as pd
@@ -6,6 +6,7 @@ import streamlit as st
 
 from core import calculations
 from ui import common, design
+from views import einzelgebaeude
 
 holidays = {
     datetime.date(2019, 1, 1): "Neujahr",
@@ -69,10 +70,7 @@ def bedarfe(titel, profile, name):
     return werte
 
 
-def app():
-    design.seitenkopf("BDEW-Standardlastprofile",
-                      "Trage die Jahresbedarfe ein und erhalte stündliche Lastgänge für Strom und Wärme.",
-                      "lastprofile")
+def standardlastprofile():
     ort = common.ort_oder_hinweis()
 
     links, rechts = st.columns(2)
@@ -107,3 +105,15 @@ def app():
                        (df["Wärmebedarf"], "Wärme", "kW", design.WAERME)], key="bdew")
     alt = ergebnis["ort"]
     common.download("Lastprofile herunterladen", df, f"BDEW_Lastprofile_{alt.stadt}_{alt.jahr}.xlsx", key="dl_bdew")
+
+
+BEREICHE = {"Standardlastprofile": standardlastprofile, "Einzelne Gebäude": einzelgebaeude.bereich}
+
+
+def app():
+    design.seitenkopf("Lastprofile",
+                      "Stündliche Lastgänge: Standardlastprofile (BDEW) aus dem Jahresbedarf für viele Verbraucher, oder "
+                      "ein Modell mit Nutzerverhalten für einzelne Gebäude mit Wärme, Kälte und Strom.", "lastprofile")
+    bereich = design.umschalter(st.segmented_control, "Bereich", list(BEREICHE), "last_bereich",
+                                label_visibility="collapsed")
+    BEREICHE[bereich]()
