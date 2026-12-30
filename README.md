@@ -1,11 +1,12 @@
 # MB Tools
 
-Web-App für Energieingenieure: liefert in Sekunden belastbare Größenordnungen und Stundenprofile für eigene Berechnungen. Eine genaue Planung ersetzt sie nicht.
+Web-App für Energieingenieure: liefert in Sekunden belastbare Größenordnungen und Stundenprofile für eigene Berechnungen. Eine genaue Planung ersetzt sie nicht: Nicht alle Methoden sind validiert, Werte deshalb prüfen und mit anderen Tools nachrechnen.
 
 | Seite | Inhalt |
 |---|---|
+| Start | Hinweis zur Verwendung, kurze Anleitung und Übersicht |
 | Erneuerbare Energien | Wetterdaten sowie Erträge von Photovoltaik, Solarthermie und Windkraft für einen Ort und ein Jahr |
-| BDEW-Lastprofile | Stündlicher Strom- und Wärmebedarf aus Standardlastprofilen |
+| Lastprofile | Stündlicher Bedarf an Strom, Wärme und Kälte aus Standardlastprofilen oder für einzelne Gebäude mit Nutzerverhalten |
 | Heizkurve | Vor- und Rücklauftemperatur je nach Außentemperatur und Heizfläche, auch als Stundenprofil |
 | Wärmeübertrager | Auslegung, Nachrechnung und Temperaturverlauf verschiedener Bauarten |
 | Stoffdaten und Kreisprozesse | Stoffwerte, Gemische und Zustandsdiagramme, dazu Prozesse wie Wärmepumpe und Dampfkraft |
