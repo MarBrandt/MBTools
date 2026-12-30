@@ -37,9 +37,6 @@ page = st.navigation([startseite] + seiten)
 
 st.logo('pictures/gp_logo_sidebar.png', size="large", icon_image='pictures/GPJoule_Logo.png')
 with st.sidebar:
-    # liegt unsichtbar über dem Logo; der Link von st.logo würde die App neu laden und alle Eingaben löschen
-    with st.container(key="logolink"):
-        st.page_link(startseite, label="Zur Startseite")
     common.ortswahl()
     st.caption("Nur für eine erste Einschätzung. Werte vor einer genaueren Planung prüfen.")
 

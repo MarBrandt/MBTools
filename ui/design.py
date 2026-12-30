@@ -52,12 +52,8 @@ h2, h3 {text-transform: uppercase;}
 [data-testid="stLogo"], [data-testid="stSidebarLogo"] {height: 3.4rem; max-width: none; margin-top: .75rem;}
 [data-testid="stSidebarHeader"] {height: auto; padding-top: 1.5rem;}
 [data-testid="stSidebarLogo"] {margin-top: 0;}
-.st-key-logolink {position: absolute; top: 1.75rem; left: .6rem; width: 9.6rem; height: 3.4rem; z-index: 10;}
-.st-key-logolink * {width: 100%; height: 100%;}
-.st-key-logolink a {opacity: 0;}
 .st-key-haftungshinweis [data-testid="stAlert"] * {color: #000;}
 [class*="st-key-karte_seite_"] {min-height: 12.5rem;}
-.st-key-logolink:focus-within {outline: 2px solid #000; border-radius: 4px;}
 
 /* Gelb nur für die aktive Seite und die Hauptaktion, immer mit schwarzer Schrift */
 [data-testid="stSidebarNavLink"] {border-radius: 4px; padding-top: .45rem; padding-bottom: .45rem;}
